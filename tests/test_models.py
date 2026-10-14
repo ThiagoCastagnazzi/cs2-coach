@@ -2,12 +2,13 @@
 
 import json
 import struct
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from cs2coach.models import animation_list, compact_glb
+from cs2coach.models import animation_list, compact_glb, weapon_hand_matrix
 from cs2coach.weapons import anim_kind
 
 Image = pytest.importorskip("PIL.Image")
@@ -187,7 +188,7 @@ def test_viewer_serve_a_arma_na_mao_sob_demanda(tmp_path):
     for nome in ("ct.glb", "t.glb", "arms_ct.glb", "arms_t.glb", "ak.glb", "ak_ct.glb", "ak_t.glb"):
         f[nome] = tmp_path / nome
         f[nome].write_bytes(nome.encode())
-    vm = {team: {"arms": f[f"arms_{team}.glb"],
+    vm = {team: {"arms": f[f"arms_{team}.glb"], "hand": weapon_hand_matrix(),
                  "weapons": {"AK-47": {"glb": f["ak.glb"], "anims": f[f"ak_{team}.glb"],
                                        "clips": {"idle": "idle_ak"}, "skeleton": "ak47"}}} for team in ("ct", "t")}
     files = prepare(m, None, None, None, {"ct": f["ct.glb"], "t": f["t.glb"]}, vm)
@@ -195,5 +196,81 @@ def test_viewer_serve_a_arma_na_mao_sob_demanda(tmp_path):
     ak = meta["viewmodels"]["t"]["weapons"]["AK-47"]
     assert ak == {"mesh": "/api/vm/weapons/ak.glb", "anims": "/api/vm/t/ak.glb", "clips": {"idle": "idle_ak"}, "skeleton": "ak47"}
     assert meta["viewmodels"]["ct"]["arms"] == "/api/vm/ct/arms.glb"
+    assert meta["viewmodels"]["ct"]["hand"] == weapon_hand_matrix()                # encaixe da arma na mão (CS-42)
     assert files["/api/vm/t/ak.glb"] == f["ak_t.glb"]                               # Path: lido só quando pedido
     assert json.loads(prepare(m, None, None, None, None, None)["/api/meta.json"])["viewmodels"] is None
+
+
+def test_attachment_da_mao_direita():
+    """`weapon_hand_r` do agente: (-2,6; -1,4; 0) pol. a partir do `hand_R`, girado 180° em Z; coluna a coluna."""
+    m = np.array(weapon_hand_matrix()).reshape(4, 4).T                            # volta para linha a linha
+    assert np.allclose(m[:3, 3], [-2.6 * 0.0254, -1.4 * 0.0254, 0])
+    assert np.allclose(m[:3, :3] @ [1, 0, 0], [-1, 0, 0]) and np.allclose(m[:3, :3] @ [0, 0, 1], [0, 0, 1])
+    assert np.isclose(np.linalg.det(m[:3, :3]), 1) and np.allclose(m[3], [0, 0, 0, 1])
+
+
+# ------------------------------------------------------------------ encaixe com os modelos de verdade (CS-42)
+_VM_DIR = Path(__file__).resolve().parents[1] / "maps" / "models" / "viewmodels"
+
+
+def _trs(t, r):
+    x, y, z, w = r
+    m = np.eye(4)
+    m[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                 [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                 [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+    m[:3, 3] = t
+    return m
+
+
+def _acc(js, buf, i):
+    a = js["accessors"][i]
+    bv = js["bufferViews"][a["bufferView"]]
+    k = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[a["type"]]
+    return np.frombuffer(buf, np.float32, a["count"] * k, bv.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, k)
+
+
+def _world(js, overrides=None):
+    """Matriz de mundo de cada nó (com os valores do 1º quadro de uma animação, se vierem em `overrides`)."""
+    nodes = js["nodes"]
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+    t = {i: n.get("translation", [0, 0, 0]) for i, n in enumerate(nodes)}
+    r = {i: n.get("rotation", [0, 0, 0, 1]) for i, n in enumerate(nodes)}
+    for (i, path), v in (overrides or {}).items():
+        (t if path == "translation" else r)[i] = v
+    memo = {}
+
+    def w(i):
+        if i not in memo:
+            memo[i] = (w(parent[i]) if i in parent else np.eye(4)) @ _trs(t[i], r[i])
+        return memo[i]
+    return {n.get("name", ""): w(i) for i, n in enumerate(nodes)}
+
+
+@pytest.mark.skipif(not (_VM_DIR / "ctm_sas_arms.json").exists(), reason="precisa dos modelos extraídos do CS2")
+@pytest.mark.parametrize("arma,limite_cm", [("Glock-18", 3.5), ("Desert Eagle", 3.0), ("knife", 2.5),
+                                            ("Karambit", 2.5), ("High Explosive Grenade", 4.5)])
+def test_dedos_da_mao_direita_encostam_na_arma(arma, limite_cm):
+    """Com o attachment, os dedos da mão direita (pose parada) ficam encostados na malha da arma.
+    Só o giro de 180° (sem o deslocamento, como era antes) deixava 3,7–9,3 cm nessas armas."""
+    from cs2coach.models import VIEWMODELS
+    info = json.loads((_VM_DIR / "ctm_sas_arms.json").read_text(encoding="utf-8"))[arma]
+    model, skel = Path(VIEWMODELS[arma][0]).name, info["skeleton"]
+    if not (_VM_DIR / "weapons" / f"{model}.glb").exists():
+        pytest.skip(f"{model}.glb não extraído")
+    js, buf = _ler(_VM_DIR / "ctm_sas" / f"{model}.glb")
+    anim = next(a for a in js["animations"] if a["name"] == info["clips"]["idle"])
+    first = {(c["target"]["node"], c["target"]["path"]): _acc(js, buf, anim["samplers"][c["sampler"]]["output"])[0]
+             for c in anim["channels"] if c["target"]["path"] != "scale"}
+    braco = _world(js, first)
+    wjs, wbuf = _ler(_VM_DIR / "weapons" / f"{model}.glb")
+    arma_w = _world(wjs)
+    verts = np.concatenate([_acc(wjs, wbuf, p["attributes"]["POSITION"])
+                            for n in wjs["nodes"] if "mesh" in n and "skin" in n
+                            for p in wjs["meshes"][n["mesh"]]["primitives"]])
+    hold = np.array(weapon_hand_matrix()).reshape(4, 4).T
+    m = braco["hand_R"] @ hold @ np.linalg.inv(arma_w[f"{skel}__ag1_hand_r"])
+    malha = (m @ np.c_[verts, np.ones(len(verts))].T).T[:, :3]
+    dedos = np.array([braco[f"finger_{d}_1_R"][:3, 3] for d in ("index", "middle", "ring")])
+    dist = np.min(np.linalg.norm(malha[None] - dedos[:, None], axis=2), axis=1)
+    assert np.median(dist) * 100 < limite_cm

@@ -177,7 +177,7 @@ As tasks do projeto ficam no Linear: **https://linear.app/cs-coach-demo/team/CS/
 | Fase 3 — Visibilidade, duelos e peeks | CS-7, CS-19, CS-21, CS-22 |
 | Fase 4 — Sensibilidade, benchmark e ML | CS-8, CS-9, CS-23 |
 | Fase 5 — Coach com IA e automação | CS-10, CS-11, CS-12 |
-| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26, CS-27, CS-28, CS-29, CS-30, CS-31, CS-32, CS-33 a CS-40 |
+| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26, CS-27, CS-28, CS-29, CS-30, CS-31, CS-32, CS-33 a CS-40, CS-42 |
 
 Convenções (fluxo completo em **`CONTRIBUTING.md`** — siga sempre):
 - **1 task = 1 branch = 1 PR = 1 merge (squash).** Nada direto na `main`.
@@ -554,7 +554,10 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
     4 ticks antes), andar ↔ correr entre 120 e 210 u/s, `crouch_*` com `duck > 0,5`; `timeScale` = velocidade /
     velocidade do clipe (correr 230, andar 120, agachado 75). O relógio da animação anda com o tick da demo
     (pausado = parado). Mira para cima/baixo: `spine_2`, `spine_3` e `neck_0` giram −pitch/3 cada em torno do
-    eixo "direita" do jogador. Materiais clonados por jogador (raio-X e destaque do jogador da câmera).
+    eixo "direita" do jogador. **A mira parte sempre da pose do clipe guardada em `userData.clipPose` (CS-42):** o
+    `PropertyMixer` do three.js só regrava um osso quando o valor do clipe muda; parado ou pausado ele não regravava
+    a coluna e a mira se somava frame a frame (o tronco girava sem parar). Materiais clonados por jogador (raio-X e
+    destaque do jogador da câmera).
   - Qual agente: o pawn tem `CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_hModel` (handle de 64 bits). Na demo de
     teste é um valor por time (todos os TR iguais, todos os CT iguais) e não bate com MurmurHash2/64 do caminho
     do modelo; por isso o agente é o padrão de cada time. `CCSPlayerPawn.m_iItemDefinitionIndex` (5030–5034) é a luva.
@@ -588,10 +591,16 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
     `weapon`, `weapon_offset`, `bolt`, `clip`...). Os dois lados são renomeados para `<esq>__<osso>` e o navegador
     liga a malha da arma (glb da arma, que só sai com esqueleto se pedir `--gltf_export_animations`) nesses ossos.
   - Espaço de 1ª pessoa: metros, **olho na origem**, frente +Z, cima +Y, direita −X. O osso `weapon` fica parado na
-    origem: no jogo a arma vai presa na mão por um attachment que não vem no glTF. Aqui:
-    `T(weapon) = hand_R · R · ag1_hand_r⁻¹ · weapon`, com R = Rz(180°) para armas de fogo/granadas/C4 e uma rotação
-    própria para facas (lâmina no eixo X do modelo). As duas foram achadas testando as 24 rotações de eixo e pontuando
-    cano/lâmina para frente, arma em pé e mão esquerda perto (AK, Glock, AWP e M4A1-S; 9 facas).
+    origem: no jogo a arma vai presa na mão por um attachment que não vem no glTF. **Attachment real (CS-42):** o
+    `.vmdl` do agente descompilado (`Source2Viewer-CLI --vpk_filepath agents/models/<agente>/<agente>.vmdl_c -d`;
+    cuidado, despeja ~600 MB de animações junto) tem `weapon_hand_r` = osso `hand_R`, origem (−2,6; −1,4; 0) pol.,
+    ângulos (0, −180, 0), igual no SAS e no Phoenix, e o cabo de cada arma é o osso `ag1_hand_r` dela. Então
+    `T(weapon) = hand_R · A · ag1_hand_r⁻¹ · weapon`, com A = `models.weapon_hand_matrix()` (vai em
+    `meta.viewmodels.<time>.hand`), **a mesma para armas, facas, granadas e C4**. Antes era só Rz(180°), sem o
+    deslocamento, e uma rotação própria para facas: o cabo ficava no pulso (dedos da mão direita até a malha:
+    pistolas e facas 3,5–6 cm → 0,5–3,2 cm; granadas 9–12 cm → 3–6,4 cm) e a faca saía pelos nós dos dedos (agora
+    sai pelo lado do polegar, como num punho fechado).
+    Os ossos `wpnPivot`/`wpn` do agente são da arma em 3ª pessoa (o attachment `weapon` fica no `wpn`).
   - Cena própria (`vmScene`, câmera de 68° = `viewmodel_fov` do CS2) desenhada depois do mapa com `clearDepth`,
     então a arma nunca atravessa parede. Só na câmera "Visão", com o jogador vivo. Carregada sob demanda na troca de
     arma; o servidor lê esses arquivos do disco quando o navegador pede (`Path` em `files`).
@@ -647,7 +656,8 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 (segunda textura pintada por vértice), normal map e detalhes não entram; alguns decals de sujeira com
 transparência aparecem como manchas escuras ao pé das paredes; os agentes são sempre o padrão do time (SAS/Phoenix),
 não seguram arma em 3ª pessoa, não pulam (não há "no ar" nos frames) e o tronco não gira separado das pernas;
-na arma na mão a mão esquerda pode ficar a 6–17 cm da arma (a rotação da mão é uma só por tipo), facadas e
+na arma na mão o attachment só prende a arma na mão direita e a esquerda segue a animação (nos rifles pode ficar
+alguns centímetros fora do guarda-mão), facadas e
 arremessos de granada não animam (só tiros de arma de fogo estão em `meta.shots`) e não há mira de AWP;
 cores por nome de malha (Nuke: telhados de metal saem cor de telha porque o nome tem "roof"); no Ancient a copa
 das árvores esconde boa parte do mapa na câmera de cima;

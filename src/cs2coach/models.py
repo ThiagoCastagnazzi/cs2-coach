@@ -276,6 +276,23 @@ def ensure_agents(models_dir: Path, tools_dir: Path, cs2: str | None = None, vrf
 # dois lados para `<esq>__<osso>`, o navegador prende a arma no esqueleto certo dos braços.
 FIRST_PERSON = ("firstperson_default_gloves_arms", "firstperson_sleeves")
 CLIP_KINDS = ("idle", "shoot", "reload", "draw")
+# Como a arma vai presa na mão (CS-42): o osso `ag1_hand_r` da arma (no cabo) fica no attachment `weapon_hand_r` do
+# agente. Igual no SAS e no Phoenix (`.vmdl` descompilado com o Source2Viewer): osso `hand_R`,
+# relative_origin [-2.6, -1.4, 0] pol., relative_angles [0, -180, 0] (yaw = giro em Z, os ossos do glb mantêm os
+# eixos do Source). Antes só havia o giro de 180° em Z, sem o deslocamento: a arma ficava ~7 cm fora da palma.
+WEAPON_HAND_R_ORIGIN = (-2.6, -1.4, 0.0)
+INCH = 0.0254
+
+
+def weapon_hand_matrix() -> list[float]:
+    """Attachment `weapon_hand_r` no espaço do osso `hand_R`: matriz 4×4 em metros, coluna a coluna
+    (a ordem do `Matrix4.fromArray` do three.js)."""
+    m = [[-1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]   # 180° em Z
+    for r, v in enumerate(WEAPON_HAND_R_ORIGIN):
+        m[r][3] = round(v * INCH, 6)
+    return [m[r][c] for c in range(4) for r in range(4)]
+
+
 _K = "knife/knife_{0}/weapon_knife_{0}"
 # nome da arma no tick (demoparser2) → (modelo em weapons/models/ sem extensão, pasta das animações de 1ª pessoa)
 VIEWMODELS: dict[str, tuple[str, str]] = {
@@ -453,7 +470,7 @@ def ensure_viewmodels(weapons, models_dir: Path, tools_dir: Path, cs2: str | Non
                                "skeleton": _clip_skeleton(js, d["idle"], owner)}
             info_path.write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
         info = json.loads(info_path.read_text(encoding="utf-8"))
-        result[team] = {"arms": arms, "weapons": {}}
+        result[team] = {"arms": arms, "weapons": {}, "hand": weapon_hand_matrix()}
         for w in wanted:
             if w not in info:
                 continue
