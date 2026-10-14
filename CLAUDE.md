@@ -177,7 +177,7 @@ As tasks do projeto ficam no Linear: **https://linear.app/cs-coach-demo/team/CS/
 | Fase 3 — Visibilidade, duelos e peeks | CS-7, CS-19, CS-21, CS-22 |
 | Fase 4 — Sensibilidade, benchmark e ML | CS-8, CS-9, CS-23 |
 | Fase 5 — Coach com IA e automação | CS-10, CS-11, CS-12 |
-| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26, CS-27, CS-28, CS-29, CS-30, CS-31, CS-32, CS-33 a CS-40, CS-42 |
+| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26, CS-27, CS-28, CS-29, CS-30, CS-31, CS-32, CS-33 a CS-40, CS-42, CS-43 |
 
 Convenções (fluxo completo em **`CONTRIBUTING.md`** — siga sempre):
 - **1 task = 1 branch = 1 PR = 1 merge (squash).** Nada direto na `main`.
@@ -590,17 +590,15 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
   - O clipe mexe nos ossos dos braços **e** no esqueleto da arma (`animation/skeletons/weapons/<esq>.vnmskel`:
     `weapon`, `weapon_offset`, `bolt`, `clip`...). Os dois lados são renomeados para `<esq>__<osso>` e o navegador
     liga a malha da arma (glb da arma, que só sai com esqueleto se pedir `--gltf_export_animations`) nesses ossos.
-  - Espaço de 1ª pessoa: metros, **olho na origem**, frente +Z, cima +Y, direita −X. O osso `weapon` fica parado na
-    origem: no jogo a arma vai presa na mão por um attachment que não vem no glTF. **Attachment real (CS-42):** o
-    `.vmdl` do agente descompilado (`Source2Viewer-CLI --vpk_filepath agents/models/<agente>/<agente>.vmdl_c -d`;
-    cuidado, despeja ~600 MB de animações junto) tem `weapon_hand_r` = osso `hand_R`, origem (−2,6; −1,4; 0) pol.,
-    ângulos (0, −180, 0), igual no SAS e no Phoenix, e o cabo de cada arma é o osso `ag1_hand_r` dela. Então
-    `T(weapon) = hand_R · A · ag1_hand_r⁻¹ · weapon`, com A = `models.weapon_hand_matrix()` (vai em
-    `meta.viewmodels.<time>.hand`), **a mesma para armas, facas, granadas e C4**. Antes era só Rz(180°), sem o
-    deslocamento, e uma rotação própria para facas: o cabo ficava no pulso (dedos da mão direita até a malha:
-    pistolas e facas 3,5–6 cm → 0,5–3,2 cm; granadas 9–12 cm → 3–6,4 cm) e a faca saía pelos nós dos dedos (agora
-    sai pelo lado do polegar, como num punho fechado).
-    Os ossos `wpnPivot`/`wpn` do agente são da arma em 3ª pessoa (o attachment `weapon` fica no `wpn`).
+  - Espaço de 1ª pessoa: metros, **olho na origem**, frente +Z, cima +Y, direita −X. No clipe, o osso `weapon` da arma
+    fica parado na origem do esqueleto dela. **Onde a arma vai (CS-43):** o osso `weapon` da arma = o osso **`wpn`**
+    dos braços, que os clipes de 1ª pessoa animam. É o attachment `weapon` do agente (parent `wpn`, deslocamento
+    zero; `.vmdl` descompilado com `Source2Viewer-CLI --vpk_filepath agents/models/<agente>/<agente>.vmdl_c -d`, que
+    despeja ~600 MB de animações junto), e a mesma regra vale na 3ª pessoa (lá o `wpn` fica na mão do boneco inteiro).
+    Medido: o cabo (`ag1_hand_r`) cai a 0,5–3 cm da palma em todos os quadros de idle/tiro/saque; parado, o cano
+    aponta para a mira (AK −0,7°, Glock −0,6°); a Karambit fica invertida, a granada sai da mão no arremesso e a C4
+    desce ao plantar. **Não** prender a arma rigidamente à mão: a CS-42 usava o attachment `weapon_hand_r`
+    (`hand_R`, (−2,6; −1,4; 0) pol., 180° em Z) e o cano subia ~24°, como se a arma travasse no meio do saque.
   - Cena própria (`vmScene`, câmera de 68° = `viewmodel_fov` do CS2) desenhada depois do mapa com `clearDepth`,
     então a arma nunca atravessa parede. Só na câmera "Visão", com o jogador vivo. Carregada sob demanda na troca de
     arma; o servidor lê esses arquivos do disco quando o navegador pede (`Path` em `files`).
@@ -656,8 +654,7 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 (segunda textura pintada por vértice), normal map e detalhes não entram; alguns decals de sujeira com
 transparência aparecem como manchas escuras ao pé das paredes; os agentes são sempre o padrão do time (SAS/Phoenix),
 não seguram arma em 3ª pessoa, não pulam (não há "no ar" nos frames) e o tronco não gira separado das pernas;
-na arma na mão o attachment só prende a arma na mão direita e a esquerda segue a animação (nos rifles pode ficar
-alguns centímetros fora do guarda-mão), facadas e
+na arma na mão o idle é uma pose parada (um quadro só no clipe; no jogo há balanço de câmera/arma ao andar), facadas e
 arremessos de granada não animam (só tiros de arma de fogo estão em `meta.shots`) e não há mira de AWP;
 cores por nome de malha (Nuke: telhados de metal saem cor de telha porque o nome tem "roof"); no Ancient a copa
 das árvores esconde boa parte do mapa na câmera de cima;

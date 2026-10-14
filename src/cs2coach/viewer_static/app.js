@@ -273,8 +273,9 @@ function poseAgent(ag, s, vx, vy, kind, dtAnim) {
 // ------------------------------------------------------------------ arma na mão (CS-30)
 // Cena própria desenhada por cima da visão do jogador (não atravessa paredes). Espaço das animações de 1ª pessoa:
 // metros, olho na origem, frente +Z, cima +Y. A câmera olha para −Z, então os braços giram 180° em Y.
-// A arma é presa nos ossos `<esq>__*` dos braços e, a cada frame, o esqueleto dela é posto de forma que o
-// `ag1_hand_r` da arma coincida com o `hand_R` dos braços (girado 180° em Z; é assim que a mão segura a arma).
+// A arma é presa nos ossos `<esq>__*` dos braços e, a cada frame, o esqueleto dela é posto de forma que o osso
+// `weapon` da arma coincida com o osso `wpn` dos braços, que o clipe anima (CS-43): é o attachment `weapon` do agente,
+// o mesmo da 3ª pessoa. Assim a arma acompanha tiro, saque e recarga como no jogo, e não fica presa à mão.
 const VM = meta.viewmodels;
 const vmScene = new THREE.Scene();
 // 68° de FOV vertical (o viewmodel_fov padrão do CS2): comparado com 54° e 76° nos prints, é o que deixa a AK no
@@ -294,11 +295,6 @@ async function buildViewmodel(team, wname) {
   // malha da arma presa nos ossos dos braços com o mesmo nome (os que faltarem continuam os da própria arma)
   const w = SkeletonUtils.clone(wpn.scene); w.updateMatrixWorld(true);
   const skel = wd.skeleton;
-  const ag1 = skel && w.getObjectByName(`${skel}__ag1_hand_r`), wb = skel && w.getObjectByName(`${skel}__weapon`);
-  // T(weapon) = mão · attachment · ag1⁻¹ · weapon: o cabo da arma (`ag1_hand_r`) vai no attachment `weapon_hand_r`
-  // do agente, o mesmo para armas, facas, granadas e C4 (CS-42; ver `models.weapon_hand_matrix`)
-  const offset = ag1 && wb && tv.hand ? new THREE.Matrix4().fromArray(tv.hand)
-    .multiply(_m2.copy(ag1.matrixWorld).invert()).multiply(wb.matrixWorld) : null;
   const meshes = [];
   w.traverse(o => { if (o.isMesh) meshes.push(o); });
   for (const o of meshes) {
@@ -324,7 +320,7 @@ async function buildViewmodel(team, wname) {
   acts.idle?.play();
   mixer.addEventListener('finished', () => { acts.idle?.setEffectiveWeight(1); });
   const wbone = skel && root.getObjectByName(`${skel}__weapon`);
-  return { team, wname, holder, root, meshes, mixer, acts, hand: root.getObjectByName('hand_R'), wbone, offset };
+  return { team, wname, holder, root, meshes, mixer, acts, wpn: root.getObjectByName('wpn'), wbone };
 }
 function disposeViewmodel(v) { if (!v) return; vmScene.remove(v.holder); for (const o of v.meshes) o.removeFromParent(); }
 function vmPlay(kind) {
@@ -365,10 +361,10 @@ function updateViewmodel(s, dtAnim) {
   }
   vmLastTick = tick;
   vm.mixer.update(dtAnim);
-  if (vm.wbone && vm.offset && vm.hand) {        // T = mão · offset; raiz do esqueleto da arma = T · local(weapon)⁻¹
+  if (vm.wbone && vm.wpn) {                       // raiz do esqueleto da arma = wpn · local(weapon)⁻¹
     vm.holder.updateMatrixWorld(true);
     const skelRoot = vm.wbone.parent;
-    _m1.multiplyMatrices(vm.hand.matrixWorld, vm.offset).multiply(_m2.copy(vm.wbone.matrix).invert());
+    _m1.copy(vm.wpn.matrixWorld).multiply(_m2.copy(vm.wbone.matrix).invert());
     _m1.premultiply(_m2.copy(skelRoot.parent.matrixWorld).invert());
     _m1.decompose(skelRoot.position, skelRoot.quaternion, skelRoot.scale);
     skelRoot.updateMatrixWorld(true);

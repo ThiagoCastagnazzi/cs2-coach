@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cs2coach.models import animation_list, compact_glb, weapon_hand_matrix
+from cs2coach.models import animation_list, compact_glb
 from cs2coach.weapons import anim_kind
 
 Image = pytest.importorskip("PIL.Image")
@@ -188,7 +188,7 @@ def test_viewer_serve_a_arma_na_mao_sob_demanda(tmp_path):
     for nome in ("ct.glb", "t.glb", "arms_ct.glb", "arms_t.glb", "ak.glb", "ak_ct.glb", "ak_t.glb"):
         f[nome] = tmp_path / nome
         f[nome].write_bytes(nome.encode())
-    vm = {team: {"arms": f[f"arms_{team}.glb"], "hand": weapon_hand_matrix(),
+    vm = {team: {"arms": f[f"arms_{team}.glb"],
                  "weapons": {"AK-47": {"glb": f["ak.glb"], "anims": f[f"ak_{team}.glb"],
                                        "clips": {"idle": "idle_ak"}, "skeleton": "ak47"}}} for team in ("ct", "t")}
     files = prepare(m, None, None, None, {"ct": f["ct.glb"], "t": f["t.glb"]}, vm)
@@ -196,17 +196,8 @@ def test_viewer_serve_a_arma_na_mao_sob_demanda(tmp_path):
     ak = meta["viewmodels"]["t"]["weapons"]["AK-47"]
     assert ak == {"mesh": "/api/vm/weapons/ak.glb", "anims": "/api/vm/t/ak.glb", "clips": {"idle": "idle_ak"}, "skeleton": "ak47"}
     assert meta["viewmodels"]["ct"]["arms"] == "/api/vm/ct/arms.glb"
-    assert meta["viewmodels"]["ct"]["hand"] == weapon_hand_matrix()                # encaixe da arma na mão (CS-42)
     assert files["/api/vm/t/ak.glb"] == f["ak_t.glb"]                               # Path: lido só quando pedido
     assert json.loads(prepare(m, None, None, None, None, None)["/api/meta.json"])["viewmodels"] is None
-
-
-def test_attachment_da_mao_direita():
-    """`weapon_hand_r` do agente: (-2,6; -1,4; 0) pol. a partir do `hand_R`, girado 180° em Z; coluna a coluna."""
-    m = np.array(weapon_hand_matrix()).reshape(4, 4).T                            # volta para linha a linha
-    assert np.allclose(m[:3, 3], [-2.6 * 0.0254, -1.4 * 0.0254, 0])
-    assert np.allclose(m[:3, :3] @ [1, 0, 0], [-1, 0, 0]) and np.allclose(m[:3, :3] @ [0, 0, 1], [0, 0, 1])
-    assert np.isclose(np.linalg.det(m[:3, :3]), 1) and np.allclose(m[3], [0, 0, 0, 1])
 
 
 # ------------------------------------------------------------------ encaixe com os modelos de verdade (CS-42)
@@ -248,29 +239,40 @@ def _world(js, overrides=None):
 
 
 @pytest.mark.skipif(not (_VM_DIR / "ctm_sas_arms.json").exists(), reason="precisa dos modelos extraídos do CS2")
-@pytest.mark.parametrize("arma,limite_cm", [("Glock-18", 3.5), ("Desert Eagle", 3.0), ("knife", 2.5),
-                                            ("Karambit", 2.5), ("High Explosive Grenade", 4.5)])
-def test_dedos_da_mao_direita_encostam_na_arma(arma, limite_cm):
-    """Com o attachment, os dedos da mão direita (pose parada) ficam encostados na malha da arma.
-    Só o giro de 180° (sem o deslocamento, como era antes) deixava 3,7–9,3 cm nessas armas."""
+@pytest.mark.parametrize("arma", ["AK-47", "M4A4", "Glock-18", "Desert Eagle", "knife", "Karambit"])
+def test_arma_segue_o_wpn_e_fica_na_mao(arma):
+    """CS-43: com o osso `weapon` da arma no `wpn` dos braços (o attachment `weapon` do agente), em todos os quadros do
+    idle, do tiro e do saque os dedos da mão direita ficam encostados na malha da arma; parado, o cano das armas de
+    fogo aponta para a mira (presa rigidamente à mão, como na CS-42, ele subia ~24°)."""
     from cs2coach.models import VIEWMODELS
     info = json.loads((_VM_DIR / "ctm_sas_arms.json").read_text(encoding="utf-8"))[arma]
     model, skel = Path(VIEWMODELS[arma][0]).name, info["skeleton"]
     if not (_VM_DIR / "weapons" / f"{model}.glb").exists():
         pytest.skip(f"{model}.glb não extraído")
     js, buf = _ler(_VM_DIR / "ctm_sas" / f"{model}.glb")
-    anim = next(a for a in js["animations"] if a["name"] == info["clips"]["idle"])
-    first = {(c["target"]["node"], c["target"]["path"]): _acc(js, buf, anim["samplers"][c["sampler"]]["output"])[0]
-             for c in anim["channels"] if c["target"]["path"] != "scale"}
-    braco = _world(js, first)
     wjs, wbuf = _ler(_VM_DIR / "weapons" / f"{model}.glb")
-    arma_w = _world(wjs)
+    weapon_rest = _world(wjs)[f"{skel}__weapon"]
     verts = np.concatenate([_acc(wjs, wbuf, p["attributes"]["POSITION"])
                             for n in wjs["nodes"] if "mesh" in n and "skin" in n
                             for p in wjs["meshes"][n["mesh"]]["primitives"]])
-    hold = np.array(weapon_hand_matrix()).reshape(4, 4).T
-    m = braco["hand_R"] @ hold @ np.linalg.inv(arma_w[f"{skel}__ag1_hand_r"])
-    malha = (m @ np.c_[verts, np.ones(len(verts))].T).T[:, :3]
-    dedos = np.array([braco[f"finger_{d}_1_R"][:3, 3] for d in ("index", "middle", "ring")])
-    dist = np.min(np.linalg.norm(malha[None] - dedos[:, None], axis=2), axis=1)
-    assert np.median(dist) * 100 < limite_cm
+    verts = np.c_[verts, np.ones(len(verts))].T
+    for kind in ("idle", "shoot", "draw"):
+        anim = next(a for a in js["animations"] if a["name"] == info["clips"][kind])
+        fim = max(_acc(js, buf, s["input"])[-1, 0] for s in anim["samplers"])
+        for t in np.linspace(0, fim, 5):
+            quadro = {}
+            for c in anim["channels"]:
+                if c["target"]["path"] == "scale":
+                    continue
+                s = anim["samplers"][c["sampler"]]
+                ts, vs = _acc(js, buf, s["input"])[:, 0], _acc(js, buf, s["output"])
+                i = int(np.clip(np.searchsorted(ts, t, side="right") - 1, 0, len(ts) - 1))
+                quadro[(c["target"]["node"], c["target"]["path"])] = vs[i]
+            braco = _world(js, quadro)
+            malha = (braco["wpn"] @ np.linalg.inv(weapon_rest) @ verts).T[:, :3]
+            dedos = np.array([braco[f"finger_{d}_1_R"][:3, 3] for d in ("index", "middle", "ring")])
+            dist = np.min(np.linalg.norm(malha[None] - dedos[:, None], axis=2), axis=1)
+            assert np.median(dist) * 100 < 4.0, (kind, round(float(t), 2), dist)
+            if kind == "idle" and arma not in ("knife", "Karambit"):
+                cano = braco["wpn"][:3, :3] @ [1, 0, 0]               # X do osso weapon = cano; frente = +Z
+                assert cano[2] > 0.95 and abs(np.degrees(np.arcsin(cano[1]))) < 8
