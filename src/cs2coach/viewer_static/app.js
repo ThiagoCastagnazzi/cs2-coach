@@ -1059,7 +1059,7 @@ function playMistake(m, { via = 'pointer' } = {}) {
   activeMistake = m; activeDuel = null; mistakeReached = false; hideCard();
   if (innerWidth < 760) togglePanel(false);            // no celular o painel cobriria o replay
   setPov(m.p);                                          // mantém a câmera em que você está (CS-55)
-  seek(m.t - PRE); setRate(0.5); setPlaying(true);
+  seek(m.t - PRE); setPlaying(true);                     // na velocidade que você escolheu (CS-57)
   if (panelOpen('errors')) renderList();
   roundBtns.forEach((b, k) => b.setAttribute('aria-current', rounds[k].n === m.round));
 }
@@ -1141,12 +1141,12 @@ function paintListTime() {
   if (Math.abs(top - list.scrollTop) > 2) list.scrollTo({ top, behavior: first || REDUCED ? 'auto' : 'smooth' });
 }
 // volta 1 s antes de os dois se verem, na câmera em que você já está (CS-55: a câmera só muda pelos botões de baixo;
-// a Duelo fica com esse adversário), e toca em velocidade normal
+// a Duelo fica com esse adversário), na velocidade que você escolheu (CS-57)
 function playDuel(d) {
   clearMistake(); activeDuel = d;
   if (innerWidth < 760) togglePanel(false);
   setPov(duelOwner(d));
-  seek(d.t0 - 64); setRate(1); setPlaying(true);
+  seek(d.t0 - 64); setPlaying(true);
   if (panelOpen('duels')) renderDuels();
 }
 // ---- fantasma do tiro certo (CS-46): você parando com counter-strafe, simulado no Python (ghost.py)
@@ -1370,7 +1370,7 @@ $('mcAgain').addEventListener('click', () => activeMistake && playMistake(active
 $('mcOutside').addEventListener('click', () => { hideCard(); setCam('duel'); });
 $('mcPip').addEventListener('click', () => setPip(!pipOn));
 $('pipClose').addEventListener('click', () => setPip(false));
-$('mcClose').addEventListener('click', () => { hideCard(); setRate(1); setPlaying(true); activeMistake = null; });
+$('mcClose').addEventListener('click', () => { hideCard(); setPlaying(true); activeMistake = null; });
 
 // ------------------------------------------------------------------ teclado (nunca anima)
 addEventListener('keydown', e => {
@@ -1766,9 +1766,7 @@ function loop(now) {
   requestAnimationFrame(loop);
   const dt = lastNow ? Math.min(0.1, (now - lastNow) / 1000) : 0; lastNow = now;
   if (playing) {
-    let r = rate;
-    if (activeMistake && !mistakeReached && tick > activeMistake.t - 40) r = Math.min(r, 0.25);   // câmera lenta perto do tiro
-    tick += dt * 64 * r;
+    tick += dt * 64 * rate;                               // a velocidade só muda pelos botões (CS-57)
     if (activeMistake && !mistakeReached && tick >= activeMistake.t) {
       tick = activeMistake.t; mistakeReached = true; setPlaying(false); showCard(activeMistake);
     }
