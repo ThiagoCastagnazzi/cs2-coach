@@ -992,9 +992,20 @@ function placeThird(s) {
 const errBtn = $('errBtn'), panel = $('panel'), list = $('list');
 const mine = mistakes.filter(m => meta.focus.includes(m.p));
 $('errCount').textContent = mine.filter(m => m.sev === 'critical').length;
-let tab = 'worst';
-function togglePanel(v = !panel.classList.contains('on')) { panel.classList.toggle('on', v); document.body.classList.toggle('panel-on', v); errBtn.setAttribute('aria-pressed', v); if (v) renderList(); }
-errBtn.addEventListener('click', () => togglePanel());
+let tab = 'worst', panelMode = 'errors';
+// o mesmo painel mostra "Meus erros" ou "Meus duelos" (CS-51); o botão do modo aberto fecha
+function togglePanel(v = !panel.classList.contains('on'), mode = panelMode) {
+  panelMode = mode;
+  panel.classList.toggle('on', v); panel.classList.toggle('duels', mode === 'duels'); document.body.classList.toggle('panel-on', v);
+  panel.setAttribute('aria-label', mode === 'duels' ? 'Meus duelos' : 'Meus erros');
+  errBtn.setAttribute('aria-pressed', v && (mode === 'errors' || !duelPillShown())); duelBtn.setAttribute('aria-pressed', v && mode === 'duels');
+  document.querySelectorAll('#panelModes .mode').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+  if (v) (mode === 'duels' ? renderDuels : renderList)();
+}
+const panelOpen = mode => panel.classList.contains('on') && panelMode === mode;
+// sem o botão "Duelos" no topo (celular), "Erros" só abre/fecha e a troca é pelo seletor dentro do painel
+const duelPillShown = () => !!duelBtn && duelBtn.offsetParent !== null;
+errBtn.addEventListener('click', () => (duelPillShown() ? togglePanel(!panelOpen('errors'), 'errors') : togglePanel()));
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   tab = t.dataset.tab; document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t)); renderList(); list.scrollTop = 0;
 }));
@@ -1007,6 +1018,7 @@ function currentList() {
   return mine;
 }
 function renderList() {
+  $('panelTitle').textContent = 'Meus erros';
   const items = currentList();
   $('panelSub').textContent = tab === 'worst' ? 'Primeiros tiros imprecisos que erraram. Os que custaram a vida primeiro.'
     : tab === 'bad' ? 'Todos os primeiros tiros com movimento ou parada lenta.' : 'Todos os seus primeiros tiros, em ordem.';
@@ -1030,10 +1042,62 @@ function playMistake(m, { via = 'pointer' } = {}) {
   setPov(m.p);
   setCam('pov', false);
   seek(m.t - PRE); setRate(0.5); setPlaying(true);
-  if (panel.classList.contains('on')) renderList();
+  if (panelOpen('errors')) renderList();
   roundBtns.forEach((b, k) => b.setAttribute('aria-current', rounds[k].n === m.round));
 }
-function clearMistake() { activeMistake = null; hideCard(); }
+function clearMistake() { activeMistake = null; activeDuel = null; hideCard(); }
+
+// ------------------------------------------------------------------ duelos (CS-51)
+// meta.duels vem do prepare quando o mapa (.cs2map) existe; jogadores por índice, first/winner = −1 quando não há
+const duelBtn = $('duelBtn');
+const myDuels = (meta.duels || []).filter(d => d.a === focusIdx || d.b === focusIdx);
+let activeDuel = null;
+duelBtn.hidden = !meta.duels;
+$('panelModes').hidden = !meta.duels;
+document.querySelectorAll('#panelModes .mode').forEach(b => b.addEventListener('click', () => { togglePanel(true, b.dataset.mode); list.scrollTop = 0; }));
+$('duelCount').textContent = myDuels.length;
+duelBtn.addEventListener('click', () => togglePanel(!panelOpen('duels'), 'duels'));
+const duelOpp = d => (d.a === focusIdx ? d.b : d.a);
+const duelResult = d => (d.winner === focusIdx ? 'win' : d.winner >= 0 ? 'loss' : 'none');
+const DUEL_TXT = { win: 'Venceu', loss: 'Perdeu', none: 'Sem abate' };
+const fmtPct = v => (v == null ? '—' : `${Math.round(v)}%`);
+function duelSeen(d) {
+  if (d.first === focusIdx) return 'você viu primeiro';
+  return d.first >= 0 ? `${pname(d.first)} viu primeiro` : 'ninguém mirava';
+}
+function renderDuels() {
+  $('panelTitle').textContent = 'Meus duelos';
+  const sum = meta.duel_summary || {}, s = (sum.players || {})[meta.players[focusIdx].key], m = sum.match;
+  $('panelSub').textContent = s ? `${s.duels} duelos · venceu ${fmtPct(s.win_pct)} dos decididos · viu primeiro em ${fmtPct(s.seen_first_pct)}`
+    + ` · vendo primeiro venceu ${fmtPct(s.win_pct_seen_first)}${m ? ` (partida: ${fmtPct(m.win_pct_seen_first)})` : ''}` : '';
+  list.replaceChildren(...myDuels.map(d => {
+    const li = mk('li'), b = mk('button', 'row press'); b.type = 'button';
+    if (activeDuel === d) b.setAttribute('aria-current', 'true');
+    const res = duelResult(d), t1 = mk('span', 't1'), dot = mk('span', 'd');
+    dot.style.background = res === 'win' ? 'var(--good)' : res === 'loss' ? 'var(--critical)' : 'var(--ink-3)';
+    t1.append(dot, mk('span', 'x', `vs ${pname(duelOpp(d))}`));
+    const mm = mk('span', 'm'); mm.append(t1, mk('span', 't2', `${duelSeen(d)} · ${d.dist} u`));
+    b.append(mk('span', 'rnd', 'R' + d.round), mm, mk('span', 's ' + res, DUEL_TXT[res]));
+    b.addEventListener('click', () => playDuel(d));
+    li.append(b); return li;
+  }));
+  if (!myDuels.length) list.append(mk('li', 'empty', 'Nenhum duelo com o inimigo à vista.'));
+}
+// volta 1 s antes de os dois se verem, na câmera Duelo (CS-37) com esse adversário, e toca em velocidade normal
+function playDuel(d) {
+  clearMistake(); activeDuel = d;
+  if (innerWidth < 760) togglePanel(false);
+  setPov(focusIdx); setCam('duel', false);
+  seek(d.t0 - 64); setRate(1); setPlaying(true);
+  if (panelOpen('duels')) renderDuels();
+}
+myDuels.forEach(d => {
+  const res = duelResult(d), bar = mk('div', 'dl ' + res);
+  bar.style.left = pct(d.t0) + '%'; bar.style.width = Math.max(0, pct(d.t1) - pct(d.t0)) + '%';
+  $('marks').append(bar);
+  tlEvents.push({ t: d.t0, text: `Duelo vs ${pname(duelOpp(d))} · ${DUEL_TXT[res].toLowerCase()} · ${duelSeen(d)}` });
+});
+tlEvents.sort((a, b) => a.t - b.t);
 function hideCard() { $('mcard').classList.remove('on'); document.body.classList.remove('card-on'); }
 function showCard(m) {
   const sev = $('mcSev'); sev.className = 'sev ' + m.sev; sev.textContent = m.label;
@@ -1161,6 +1225,8 @@ addEventListener('keydown', e => {
 let oppCache = { i: -1, at: -1e9 };
 const isAliveIdx = i => i >= 0 && players[i].s.present && players[i].s.alive;
 function currentOpponent(ps) {
+  if (activeDuel && (pov === activeDuel.a || pov === activeDuel.b) && tick >= activeDuel.t0 - 128 && tick <= activeDuel.t1 + 64)
+    return pov === activeDuel.a ? activeDuel.b : activeDuel.a;
   if (activeMistake && activeMistake.p === pov && activeMistake.opp >= 0 && tick <= activeMistake.t + 64) return activeMistake.opp;
   if (isAliveIdx(oppCache.i) && players[oppCache.i].s.ct !== ps.ct && Math.abs(tick - oppCache.at) < 32) return oppCache.i;
   const eye = eyeOf(ps, new THREE.Vector3()), aim = dirOf(ps, new THREE.Vector3()), v = new THREE.Vector3();

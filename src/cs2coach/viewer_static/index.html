@@ -260,6 +260,17 @@ body.card-on .radar { display: none; }
 .row .t1 .d { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .row .t1 .x { overflow: hidden; text-overflow: ellipsis; }
 .row .t2 { display: block; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* duelos (CS-51): mesmo painel, sem as abas; resultado colorido; faixa com a duração na linha do tempo */
+.panel.duels .tabs { display: none; }
+.modes { display: flex; gap: 2px; margin: 0 10px 6px; padding: 2px; background: var(--raise-2); border-radius: 9px; }
+.modes[hidden] { display: none; }
+.mode { flex: 1; height: 28px; border: 0; background: transparent; border-radius: 7px; color: var(--ink-3); font-size: 12.5px; font-weight: 550; cursor: pointer; }
+.mode[aria-pressed="true"] { background: var(--raise-3); color: var(--ink); }
+/* no celular o botão do topo não cabe ao lado de "Erros": troca-se pelo seletor dentro do painel */
+@media (max-width: 760px) { #duelBtn { display: none; } }
+.row .s.win { color: var(--good-ink); } .row .s.loss { color: var(--critical-ink); } .row .s.none { color: var(--ink-3); }
+.timeline .dl { position: absolute; bottom: 1px; height: 3px; min-width: 3px; border-radius: 2px; pointer-events: none; opacity: .85; }
+.timeline .dl.win { background: var(--good); } .timeline .dl.loss { background: var(--critical); } .timeline .dl.none { background: var(--ink-3); }
 .row .s { font: 500 12px/1.25 var(--mono); color: var(--ink-2); text-align: right; white-space: nowrap; }
 .row .s i { display: block; font-style: normal; font: 500 11px system-ui, sans-serif; color: var(--critical-ink); }
 .row[aria-current="true"] { background: var(--raise-3); }
@@ -337,6 +348,7 @@ body.panel-on .killfeed { transform: translateX(-372px); }
         <select class="pill glass press" id="povSel" aria-label="Jogador da câmera"></select>
         <button class="pill glass press" id="demosBtn" type="button" aria-expanded="false" aria-controls="demos" title="Abrir outra demo da pasta demos" hidden><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.8 2h6.6a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="long">Demos</span></button>
         <button class="pill glass press icon" id="setBtn" type="button" aria-label="Configurações" aria-expanded="false" aria-controls="settings" title="Configurações"><svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 6.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.6 2.2h2.8l.4 2.1 1.5.9 2-.8 1.4 2.4-1.6 1.4v1.6l1.6 1.4-1.4 2.4-2-.8-1.5.9-.4 2.1H8.6l-.4-2.1-1.5-.9-2 .8-1.4-2.4 1.6-1.4V9.2L3.3 7.8l1.4-2.4 2 .8 1.5-.9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
+        <button class="pill glass press" id="duelBtn" aria-pressed="false" type="button" hidden><span class="long">Meus duelos</span><span class="short">Duelos</span> <span class="count" id="duelCount">0</span></button>
         <button class="pill glass press" id="errBtn" aria-pressed="false" type="button"><span class="long">Meus erros</span><span class="short">Erros</span> <span class="count" id="errCount">0</span></button>
       </div>
     </div>
@@ -424,7 +436,11 @@ body.panel-on .killfeed { transform: translateX(-372px); }
     </div>
 
     <aside class="panel glass" id="panel" aria-label="Meus erros">
-      <div class="head"><h2>Meus erros</h2><p id="panelSub"></p></div>
+      <div class="head"><h2 id="panelTitle">Meus erros</h2><p id="panelSub"></p></div>
+      <div class="modes" id="panelModes" role="group" aria-label="Mostrar" hidden>
+        <button class="mode press" data-mode="errors" type="button" aria-pressed="true">Erros</button>
+        <button class="mode press" data-mode="duels" type="button" aria-pressed="false">Duelos</button>
+      </div>
       <div class="tabs" role="tablist">
         <button class="tab press" role="tab" data-tab="worst" aria-selected="true" type="button">Para rever</button>
         <button class="tab press" role="tab" data-tab="bad" aria-selected="false" type="button">Imprecisos</button>

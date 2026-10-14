@@ -152,6 +152,11 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   Clicar num erro volta 2,5 s, mostra na **visão do jogador** em 0,5× (0,25× perto do tiro), **pausa no
   tick do tiro** e abre um cartão com o que aconteceu, a velocidade × limite e um mini-gráfico.
   "Ver de fora" troca para a câmera livre para ver a cena de cima/atrás.
+- **Meus duelos (CS-51):** botão ao lado de "Meus erros" (no celular, o seletor Erros | Duelos dentro do painel).
+  Resumo (duelos, % vencidos, % em que viu primeiro, % vencidos vendo primeiro × a partida) e a lista (round,
+  adversário, quem viu primeiro, distância, venceu/perdeu). Clicar volta 1 s antes de os dois se verem, na câmera
+  Duelo com esse adversário. Na linha do tempo, uma faixa por duelo (verde = venceu, vermelho = perdeu, cinza = sem
+  abate). Os duelos são calculados ao abrir (~15 s a mais) quando o mapa do CS2 existe; sem o mapa, o botão some.
 - O medidor de velocidade embaixo mostra a velocidade atual × o limite de precisão da arma na mão.
 
 ### O relatório 3D
@@ -764,7 +769,9 @@ uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): nump
   Passos testados: com 16 ticks e sem os ticks de dano/morte, peeks de 4–8 ticks que matavam ficavam fora (88,5%);
   sem o pós-round, os exit frags ficavam fora.
 - `cs2coach analyze` calcula os duelos sempre que o mapa existe (ou dá para extrair); `--no-duels` desliga
-  (22,6 s × 4,9 s na Dust2). O visualizador ainda não usa (o `prepare` chama o `analyze` sem o mapa).
+  (22,6 s × 4,9 s na Dust2). O visualizador calcula uma vez no `prepare` (CS-51) e passa a tabela para o `analyze`
+  (`duels=`) e para o `build_playback` (`meta.duels`: `{round, t0, t1, a, b, first, winner, a_shot, b_shot, dist}`,
+  jogadores por índice, −1/None quando não há; `meta.duel_summary` = o resumo do relatório).
 
 ---
 

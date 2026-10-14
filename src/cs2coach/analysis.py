@@ -193,13 +193,13 @@ def build_match_duels(match: MatchData, map_file: Path, cfg: AnalysisConfig = DE
 
 def analyze(match: MatchData, cfg: AnalysisConfig = DEFAULT_CONFIG,
             player_filter: str | None = None, with_scene: bool = False,
-            map_file: Path | None = None) -> dict[str, Any]:
+            map_file: Path | None = None, duels: pd.DataFrame | None = None) -> dict[str, Any]:
     """with_scene=True inclui os dados do mapa 3D / replay (chave "scene"). Com `map_file` (.cs2map), calcula os
-    duelos (CS-19): "duels" no topo (partida) e em cada jogador; sem ele, essas chaves vêm None."""
+    duelos (CS-19): "duels" no topo (partida) e em cada jogador; sem ele, essas chaves vêm None. `duels` = a tabela
+    já calculada (o visualizador calcula uma vez e usa aqui e no playback)."""
     shots = enrich_shots(match, cfg)
     lobby = player_stats(shots, cfg)
-    duels = None
-    if map_file is not None and Path(map_file).exists() and match.ticks is not None:
+    if duels is None and map_file is not None and Path(map_file).exists() and match.ticks is not None:
         duels = build_match_duels(match, Path(map_file), cfg)
 
     players = match.players
