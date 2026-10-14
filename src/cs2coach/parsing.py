@@ -43,6 +43,8 @@ INFERNO_TICKS = 449
 GRENADE_EVENTS = ["smokegrenade_detonate", "smokegrenade_expired", "inferno_startburn", "inferno_expire",
                   "inferno_extinguish", "flashbang_detonate", "hegrenade_detonate"]
 
+BOMB_EVENTS = {"bomb_planted": "planted", "bomb_defused": "defused", "bomb_exploded": "exploded"}
+
 GUN_HURT_EXCLUDE = {"inferno", "hegrenade", "molotov", "incgrenade", "flashbang",
                     "smokegrenade", "decoy", "world", "planted_c4", "knife", "taser"}
 
@@ -67,6 +69,7 @@ class MatchData:
     grenade_paths: trajetória: id, tick, X, Y, Z (de start a end, tick a tick)
     effects:       nuvens e estouros: type (smoke/fire/flash/he), start, end, X, Y, Z, player
                    (flash e he: start = end = tick do estouro)
+    bombs:  tick, type (planted/defused/exploded), player (quem plantou/desarmou; no "exploded", quem plantou)
     """
 
     map_name: str
@@ -81,6 +84,7 @@ class MatchData:
     grenades: pd.DataFrame | None = None
     grenade_paths: pd.DataFrame | None = None
     effects: pd.DataFrame | None = None
+    bombs: pd.DataFrame | None = None
 
 
 def _player_key(steamid, name) -> str:
@@ -112,7 +116,7 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
     # Uma única passada pela demo para os três eventos (parse_event 3x lê a demo 3x).
     events = dict(parser.parse_events(
         ["weapon_fire", "player_hurt", "player_death", "round_start", "round_freeze_end", "round_end"]
-        + GRENADE_EVENTS,
+        + GRENADE_EVENTS + list(BOMB_EVENTS),
         player=["velocity_X", "velocity_Y", "is_scoped", "is_airborne", "ducking", "team_num"],
         other=["total_rounds_played", "is_warmup_period"],
     ))
@@ -194,6 +198,8 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
     grenades, grenade_paths, effects = build_grenades(
         raw_gren, {k: no_warmup(events[k]) for k in GRENADE_EVENTS + ["round_start"] if k in events}, ticks)
 
+    bombs = build_bombs({k: no_warmup(events[k]) for k in BOMB_EVENTS if k in events})
+
     players = (
         shots.groupby("player")
         .agg(name=("name", "last"), team=("team", "last"), shots=("tick", "size"))
@@ -214,7 +220,24 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
         grenades=grenades,
         grenade_paths=grenade_paths,
         effects=effects,
+        bombs=bombs,
     )
+
+
+def build_bombs(events: dict) -> pd.DataFrame:
+    """Eventos da bomba → tick, type (planted/defused/exploded), player. O `site` do evento é o índice da entidade
+    do bombsite (ex.: 184/185 na Mirage), não "A"/"B", então não entra."""
+    rows = []
+    for name, kind in BOMB_EVENTS.items():
+        df = events.get(name)
+        if df is None or df.empty:
+            continue
+        sid = df["user_steamid"] if "user_steamid" in df else pd.Series(None, index=df.index)
+        nm = df["user_name"] if "user_name" in df else pd.Series("", index=df.index)
+        keys = _keys(sid, nm)
+        for t, k in zip(df["tick"].astype(int), keys):
+            rows.append({"tick": int(t), "type": kind, "player": k})
+    return pd.DataFrame(rows, columns=["tick", "type", "player"]).sort_values("tick").reset_index(drop=True)
 
 
 def build_grenades(raw: pd.DataFrame, events: dict, ticks: pd.DataFrame | None = None):

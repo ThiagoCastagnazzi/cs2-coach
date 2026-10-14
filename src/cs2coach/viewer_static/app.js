@@ -722,10 +722,22 @@ function score(t) {
   return [us, them];
 }
 const roundsEl = $('rounds');
+// abates e morte do jogador analisado em cada round (CS-39): do início do round (com o freeze) até o próximo
+function roundOfTick(t) { let n = null; for (const r of rounds) if (t >= r.start - 64 * 20) n = r.n; return n; }
+const roundStats = new Map(rounds.map(r => [r.n, { k: 0, died: false }]));
+for (const kk of meta.kills) {
+  const st = roundStats.get(roundOfTick(kk.t)); if (!st) continue;
+  if (kk.a === focusIdx && kk.v !== focusIdx) st.k++;
+  if (kk.v === focusIdx) st.died = true;
+}
 const roundBtns = rounds.map((r, k) => {
-  const b = mk('button', 'rb press', String(r.n)); b.type = 'button';
+  const st = roundStats.get(r.n);
+  const b = mk('button', 'rb press' + (st.died ? ' died' : '')); b.type = 'button';
+  b.append(mk('span', 'n', String(r.n)));
+  if (st.k) b.append(mk('span', 'kk2', `${st.k}K`));
   if (r.winner) b.style.setProperty('--w', r.winner === roundSide[k] ? 'var(--good)' : 'var(--critical)');
-  b.title = `Round ${r.n}` + (r.winner ? (r.winner === roundSide[k] ? ' · vitória' : ' · derrota') : '');
+  b.title = `Round ${r.n}` + (r.winner ? (r.winner === roundSide[k] ? ' · vitória' : ' · derrota') : '')
+    + (st.k ? ` · ${st.k} ${st.k === 1 ? 'abate' : 'abates'}` : '') + (st.died ? ' · você morreu' : ' · sobreviveu');
   if (mistakes.some(m => m.round === r.n && m.sev !== 'good')) b.append(mk('span', 'e'));
   b.addEventListener('click', () => { clearMistake(); seek(r.start); });
   roundsEl.append(b); return b;
@@ -735,15 +747,47 @@ const roundBtns = rounds.map((r, k) => {
 const tl = $('timeline');
 const pct = t => (t - T0) / (T1 - T0) * 100;
 rounds.forEach(r => { if (r.end > r.start) { const s = mk('div', 'seg'); s.style.left = pct(r.start) + '%'; s.style.width = (pct(r.end) - pct(r.start)) + '%'; $('segs').append(s); } });
-meta.kills.forEach(k => { if (k.v === focusIdx || k.a === focusIdx) { const m = mk('div', 'mk'); m.style.left = pct(k.t) + '%'; m.title = `${meta.players[k.a]?.name || '?'} → ${meta.players[k.v]?.name || '?'}`; if (k.v === focusIdx) m.style.background = 'var(--critical-ink)'; $('marks').append(m); } });
+// marcas (CS-39): seus abates (brancos), suas mortes (vermelhas) e a bomba; o texto vai para o tooltip
+const pname = i => meta.players[i]?.name || 'mundo';
+function roundClock(t) {
+  const rd = roundAt(t); if (!rd) return '';
+  const el = (t - rd.start) / 64;
+  return `Round ${rd.n} · ${el < 0 ? 'freeze ' + fmtClock(-el) : fmtClock(Math.max(0, 115 - el))}`;
+}
+const tlEvents = [];
+meta.kills.forEach(k => {
+  if (k.v !== focusIdx && k.a !== focusIdx) return;
+  const died = k.v === focusIdx;
+  const m = mk('div', 'mk' + (died ? ' death' : ' kill')); m.style.left = pct(k.t) + '%'; $('marks').append(m);
+  tlEvents.push({ t: k.t, text: `${pname(k.a)} matou ${pname(k.v)} · ${k.w}${k.hs ? ' (HS)' : ''}` });
+});
+const BOMB_TXT = { planted: 'Bomba plantada', defused: 'Bomba desarmada', exploded: 'Bomba explodiu' };
+(meta.bombs || []).forEach(bb => {
+  const m = mk('div', 'bm ' + bb.type); m.style.left = pct(bb.t) + '%'; $('marks').append(m);
+  tlEvents.push({ t: bb.t, text: BOMB_TXT[bb.type] + (bb.type !== 'exploded' && bb.p >= 0 ? ` por ${pname(bb.p)}` : '') });
+});
 mistakes.filter(m => m.sev !== 'good' && m.p === focusIdx).forEach(m => {
   const b = mk('button', 'err'); b.type = 'button'; b.style.left = pct(m.t) + '%'; b.style.background = SEV_HEX[m.sev];
   b.title = `R${m.round} · ${m.label} · ${m.weapon}`; b.setAttribute('aria-label', b.title);
+  tlEvents.push({ t: m.t, text: `${m.label} · ${m.weapon} · ${m.hit ? `acertou ${m.dmg}` : 'errou'}` });
   b.addEventListener('pointerdown', e => e.stopPropagation());
   b.addEventListener('click', e => { e.stopPropagation(); playMistake(m); });
   $('marks').append(b);
 });
 function tlTick(e) { const r = tl.getBoundingClientRect(); return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); }
+// tooltip da linha do tempo (só com mouse): evento a até 6 px do cursor, senão o relógio do round naquele ponto
+tlEvents.sort((a, b) => a.t - b.t);
+tl.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  const r = tl.getBoundingClientRect(), t = tlTick(e), px = (T1 - T0) / r.width;
+  let ev = null, bd = 6 * px;
+  for (const x of tlEvents) { const d = Math.abs(x.t - t); if (d < bd) { bd = d; ev = x; } }
+  const tip = $('tlTip');
+  tip.replaceChildren(mk('b', null, roundClock(ev ? ev.t : t)), ...(ev ? [mk('span', null, ev.text)] : []));
+  tip.style.left = `${Math.max(90, Math.min(r.width - 90, e.clientX - r.left))}px`;
+  tip.classList.add('on');
+});
+tl.addEventListener('pointerleave', () => $('tlTip').classList.remove('on'));
 tl.addEventListener('pointerdown', e => {
   tl.setPointerCapture(e.pointerId); clearMistake(); seek(tlTick(e));
   const mv = ev => seek(tlTick(ev));
