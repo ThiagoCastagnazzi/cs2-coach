@@ -284,9 +284,11 @@ function poseAgent(ag, s, vx, vy, kind, dtAnim) {
 // o mesmo da 3ª pessoa. Assim a arma acompanha tiro, saque e recarga como no jogo, e não fica presa à mão.
 const VM = meta.viewmodels;
 const vmScene = new THREE.Scene();
-// 68° de FOV vertical (o viewmodel_fov padrão do CS2): comparado com 54° e 76° nos prints, é o que deixa a AK no
-// canto inferior direito com o cano perto do centro, como no jogo
-const vmCam = new THREE.PerspectiveCamera(68, 1, 0.01, 10);
+// Posição da arma = viewmodel_presetpos do CS2 (CS-58): viewmodel_fov (horizontal em 4:3, como o fov) e os offsets
+// x (direita), y (frente), z (cima) em unidades do jogo. O FOV e o holder vêm de applySetting('vmpos').
+const VM_PRESETS = { 1: [60, 1, 1, -1], 2: [54, 0, 0, -1.5], 3: [68, 2.5, 0, -1.5] };   // Desktop, Couch, Classic
+const vmCam = new THREE.PerspectiveCamera(54, 1, 0.01, 10);
+const vmOffset = new THREE.Vector3();
 vmScene.add(new THREE.HemisphereLight('#eef2f8', '#6d5f4c', 1.8));
 { const sun = new THREE.DirectionalLight('#ffe4bf', 2.2); sun.position.set(-1, 2, 1.5); vmScene.add(sun); }
 const vmLoader = new GLTFLoader(), vmCache = {};
@@ -297,7 +299,7 @@ async function buildViewmodel(team, wname) {
   const tv = VM[team], wd = tv.weapons[wname];
   const [arms, anims, wpn] = await Promise.all([loadVM(tv.arms), loadVM(wd.anims), loadVM(wd.mesh)]);
   const root = SkeletonUtils.clone(arms.scene);
-  const holder = new THREE.Group(); holder.rotation.y = Math.PI; holder.add(root); vmScene.add(holder);
+  const holder = new THREE.Group(); holder.rotation.y = Math.PI; holder.position.copy(vmOffset); holder.add(root); vmScene.add(holder);
   // malha da arma presa nos ossos dos braços com o mesmo nome (os que faltarem continuam os da própria arma)
   const w = SkeletonUtils.clone(wpn.scene); w.updateMatrixWorld(true);
   const skel = wd.skeleton;
@@ -626,7 +628,7 @@ setRoster(rosterOn);
 // Salvas no navegador. localStorage pode faltar (aba anônima, bloqueado): aí vale só nesta sessão.
 const PHONE = matchMedia('(max-width: 760px)').matches;
 const SETTINGS_KEY = 'cs2coach.settings.v1';
-const SET_DEFAULTS = { labels: true, tracers: true, keys: true, speedo: true, crosshair: true, roster: !PHONE, radar: !PHONE, fov: 90, follow: 'killer' };
+const SET_DEFAULTS = { labels: true, tracers: true, keys: true, speedo: true, crosshair: true, roster: !PHONE, radar: !PHONE, fov: 90, follow: 'killer', vmpos: '2' };
 const SET_ITEMS = [
   ['roster', 'Lista de jogadores', 'L'],
   ['radar', 'Radar (minimapa)', 'M'],
@@ -662,6 +664,13 @@ function applySetting(key) {
   else if (key === 'follow') {
     document.querySelectorAll('#followSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
   }
+  else if (key === 'vmpos') {
+    const [f, x, y, z] = VM_PRESETS[v] || VM_PRESETS[2];
+    vmCam.fov = vfovOf(f); vmCam.updateProjectionMatrix();
+    vmOffset.set(x, z, -y).multiplyScalar(0.0254);       // câmera olha para −Z: frente do jogo = −Z, em metros
+    if (vm) vm.holder.position.copy(vmOffset);
+    document.querySelectorAll('#vmSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(v)));
+  }
   else if (key === 'fov') {
     camera.fov = vfovOf(+v); camera.updateProjectionMatrix();
     $('fovIn').value = v; $('fovOut').textContent = `${v}°`;
@@ -670,6 +679,7 @@ function applySetting(key) {
 function setSetting(key, v) { settings[key] = v; applySetting(key); saveSettings(); }
 $('fovIn').addEventListener('input', e => setSetting('fov', +e.target.value));
 document.querySelectorAll('#followSeg button').forEach(b => b.addEventListener('click', () => setSetting('follow', b.dataset.v)));
+document.querySelectorAll('#vmSeg button').forEach(b => b.addEventListener('click', () => setSetting('vmpos', b.dataset.v)));
 function toggleSettings(v = !$('settings').classList.contains('on')) {
   $('settings').classList.toggle('on', v); $('setBtn').setAttribute('aria-expanded', v);
 }

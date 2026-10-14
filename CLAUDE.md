@@ -110,7 +110,8 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   nas 4 direções, com a pose de rifle, pistola ou faca conforme a arma na mão. `--no-agents` volta às cápsulas.
 - **Arma na mão:** na visão do jogador aparecem os braços e a arma do CS2 (a do tick), com saque na troca, tiro em
   cada disparo e recarga quando ele aperta R. Na 1ª vez extrai os braços de cada time (~10 s) e as armas que aparecem
-  na demo (~1 s cada) para `maps\models\viewmodels\`. `--no-viewmodel` desliga.
+  na demo (~1 s cada) para `maps\models\viewmodels\`. `--no-viewmodel` desliga. A posição é a do
+  `viewmodel_presetpos` do CS2: **Couch (2)** por padrão (o mais usado), Desktop (1) ou Classic (3) em Configurações → "Arma na mão".
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
   Demos que não gravam os botões (FACEIT) mostram as teclas **estimadas** pelo movimento, com o selo "estimado" (CS-27);
   se nem isso der, o teclado vira o aviso "Esta demo não grava as teclas".
@@ -689,7 +690,12 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
     aponta para a mira (AK −0,7°, Glock −0,6°); a Karambit fica invertida, a granada sai da mão no arremesso e a C4
     desce ao plantar. **Não** prender a arma rigidamente à mão: a CS-42 usava o attachment `weapon_hand_r`
     (`hand_R`, (−2,6; −1,4; 0) pol., 180° em Z) e o cano subia ~24°, como se a arma travasse no meio do saque.
-  - Cena própria (`vmScene`, câmera de 68° = `viewmodel_fov` do CS2) desenhada depois do mapa com `clearDepth`,
+  - **Posição (CS-58):** `VM_PRESETS` = `viewmodel_presetpos` (fov, offset x, y, z): 1 Desktop 60/1/1/−1, **2 Couch
+    54/0/0/−1,5 (padrão)**, 3 Classic 68/2,5/0/−1,5. O `viewmodel_fov` é horizontal em 4:3, como o `fov` (`vfovOf`:
+    54 → 41,8° vertical); os offsets (unidades do jogo, x direita, y frente, z cima) movem o `holder` dos braços em
+    metros (×0,0254, frente = −Z da câmera). Antes era 68° usado direto como vertical, sem offsets: a arma saía ~1,8×
+    menor que no preset 2 e parecia longe da tela. Setting `vmpos` ('1'/'2'/'3') no `localStorage`.
+  - Cena própria (`vmScene`, câmera com o FOV do preset) desenhada depois do mapa com `clearDepth`,
     então a arma nunca atravessa parede. Só na câmera "Visão", com o jogador vivo. Carregada sob demanda na troca de
     arma; o servidor lê esses arquivos do disco quando o navegador pede (`Path` em `files`).
   - Animação no relógio da demo: `draw` na troca (se estiver tocando; pausado entra direto no `idle`), `shoot` nos
