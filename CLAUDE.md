@@ -89,7 +89,10 @@ cs2coach map de_dust2 de_mirage                 :: só extrai mapas (cache em ma
   Se não achar o CS2: `--cs2 "...\Counter-Strike Global Offensive\game\csgo"`. Sem mapa, usa a nuvem de pontos.
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
-  `1` visão do jogador · `2` câmera livre · `3` de cima · `X` raio-X · Esc fecha painel/cartão.
+  `1` visão do jogador · `2` câmera livre · `3` de cima · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
+- **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
+  vermelho = HE, laranja = molotov/incendiária), a smoke vira uma nuvem cinza (~144 u de raio) pelo tempo
+  real dela, o molotov um disco laranja no chão, e flash/HE um estouro curto. O botão "Granadas" (ou `G`) esconde tudo.
 - **Meus erros:** a lista (Para rever / Imprecisos / Todos) e os pontos vermelhos na linha do tempo.
   Clicar num erro volta 2,5 s, mostra na **visão do jogador** em 0,5× (0,25× perto do tiro), **pausa no
   tick do tiro** e abre um cartão com o que aconteceu, a velocidade × limite e um mini-gráfico.
@@ -225,6 +228,9 @@ cs2-coach/
 | `ticks` | jogador × tick | `tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck, weapon, keys` |
 | `rounds` | round | `round, start (fim do freeze), end, winner (2=T, 3=CT, 0=?)` |
 | `players` | jogador | `player, name, team, shots` |
+| `grenades` | lançamento | `id, type (smoke/flash/he/molotov/decoy), player, team, start, end` (end = pousou/estourou) |
+| `grenade_paths` | lançamento × tick | `id, tick, X, Y, Z` (de `start` a `end`) |
+| `effects` | smoke/fogo/estouro | `type (smoke/fire/flash/he), start, end, X, Y, Z, player` (flash/he: start = end) |
 
 - `player` = SteamID64 em texto (bots viram `BOT:<nick>`).
 - `team`: 2 = T, 3 = CT.
@@ -242,6 +248,15 @@ accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit
 - `is_airborne`, `is_scoped`, `ducking`, `team_num`, `pitch`, `yaw` e `aim_punch_angle` estão disponíveis por tick.
 - `parse_ticks` da partida inteira é rápido: ~2,5 s / 1,5 milhão de linhas numa demo de 270 MB (24 rounds).
 - Use **`parse_events` (plural)** para vários eventos: cada `parse_event` relê a demo inteira (3 chamadas = 6 s → 1 chamada = 3,8 s).
+- **Granadas (`parse_grenades`, ~0,6 s):** uma linha por tick × entidade, inclusive a granada **na mão** (classe
+  `CSmokeGrenade`, sem posição). Só as classes `*Projectile` têm trajetória; molotov e incendiária são ambas
+  `CMolotovProjectile`. O `grenade_entity_id` é **reutilizado** na partida (79 reusos em 386 lançamentos na Dust2):
+  buraco de > 1 tick = lançamento novo. A smoke continua parada no chão enquanto a fumaça dura; o último tick em
+  que o projétil se move fica 1–15 ticks antes do `smokegrenade_detonate`. O flash some 1 tick antes do `flashbang_detonate`.
+- `entityid` dos eventos de granada = id do projétil (smoke/flash/HE/decoy); no `inferno_*` é o id do fogo, que
+  casa `startburn` → `expire`. Duração medida: smoke 1411 ticks (~22 s com o fade), fogo até 449 ticks (~7 s).
+  Os ids também se repetem nos eventos: um `_expired` só vale dentro da duração normal. Sem evento de fim, a
+  smoke/fogo some no `round_start` seguinte.
 - Num tiro que mata, a vítima já aparece `is_alive=False` **no próprio tick** do tiro. Use o tick anterior para saber quem estava vivo.
 - Steamids vêm como **string** nos eventos e como **uint64** no `parse_ticks`. `parsing.py` normaliza.
 - `ducking` não vem em todas as demos; use **`duck_amount`** (0..1). Olho = Z + 64 − 18·duck.
@@ -392,6 +407,9 @@ do CS2 instalado no PC do usuário e o resto é nosso.
 Cada erro leva `keys` tick a tick dos 48 ticks antes do tiro (`KEYS_WINDOW`, 750 ms, a janela do mini-gráfico).
 Dust2 24 rounds = 3,1 MB comprimido. `meta.json` traz rounds, kills, tiros, erros (todos os primeiros
 tiros dos jogadores analisados, com categoria/severidade/velocidade/limite) e velocidade máx. por arma.
+**Granadas (CS-13):** `meta.grenades` = `{type, p, team, t0, t1, path}` com `path` = `[x, y, z, …]` a cada 2 ticks
+a partir de `t0` e o último ponto exatamente em `t1`; `meta.effects` = `{type, t0, t1, x, y, z, p}`.
+Dust2 24 rounds: 386 lançamentos + 382 efeitos ≈ 470 KB a mais no JSON (sem compressão; é localhost).
 
 **Servidor (`viewer.py`)**: `ThreadingHTTPServer` só em 127.0.0.1 (porta 8765 ou a próxima livre).
 Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, `/api/frames.bin`,
@@ -409,10 +427,20 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   inferior direito (no celular, à esquerda acima do medidor, e some com o cartão aberto). Acende sem transição
   (é dado do tick). O cartão do erro ganha faixas tick a tick das teclas alinhadas ao mini-gráfico de velocidade
   (A/D em azul = counter-strafe visível) e a frase "No clique você ainda segurava D". Demo sem `buttons` → sem overlay.
-- `window.cs2coach` expõe `seek`, `tick`, `playMistake` (usado nos testes automáticos e para depurar).
+- **Granadas (CS-13):** tudo é função do tick (pausar/voltar mostra o estado exato). Trajetória = tubo fino
+  (raio 3 u, 6 lados; linha de 1 px sumia contra a areia) com `setDrawRange` até o ponto do tick atual, mais
+  1,5 s depois de pousar com fade; na visão de quem jogou, os primeiros 80 u são pulados (senão o tubo cobre a tela).
+  Projéteis em voo = um `InstancedMesh`. Smoke = nuvem low-poly (8 icosaedros numa geometria, `flatShading`,
+  ~144 u de raio × ~130 u de altura, opacidade 0,93, cresce em 1 s e some em 2 s); fogo = disco laranja (125 u) rente
+  ao chão; flash/HE = esfera que estoura em ~0,3 s. Com `prefers-reduced-motion` a nuvem/fogo aparecem sem crescer.
+- Câmera "de cima" faz `lookAt` no alvo a cada frame (antes só a câmera livre orientava a vista, e entrar direto
+  em `?cam=top` deixava a câmera olhando para o horizonte).
+- `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades` (testes e depuração).
 
 **Limitações**: sem texturas (ver acima); jogadores são cápsulas (não usamos modelos da Valve);
-sem granadas/fumaça ainda; a interpolação é linear entre frames de 2 ticks.
+a interpolação é linear entre frames de 2 ticks. Granadas: o fogo é um disco no ponto do `inferno_startburn`
+(o espalhamento real das chamas e o "buraco" que uma HE abre na smoke não estão na demo por eventos); a smoke não
+se molda às paredes; os rótulos de nome aparecem por cima da smoke (como já acontecia com paredes).
 
 ---
 

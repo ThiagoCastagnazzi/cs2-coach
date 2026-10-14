@@ -170,6 +170,128 @@ tracers.frustumCulled = false; scene.add(tracers);
 meta.shots.sort((a, b) => a[0] - b[0]);
 const shotTicks = meta.shots.map(s => s[0]);
 
+// ------------------------------------------------------------------ granadas (CS-13)
+// Tudo aqui é função do tick (não da hora do relógio): pausar/voltar mostra o estado exato
+// daquele instante, e o teclado continua sem animação.
+const NADE_HEX = { smoke: '#e9eef6', flash: '#fff3b0', he: '#ef5a3c', molotov: '#ff8a2a', decoy: '#a7a59c' };
+const LINGER = 96;                                   // a trajetória fica 1,5 s depois de pousar e some
+const nadeGroup = new THREE.Group(), fxGroup = new THREE.Group();
+scene.add(nadeGroup, fxGroup);
+let showNades = true;
+// Trajetória = tubo fino (raio 3 u, 6 lados). Linha de 1 px some contra a areia; um tubo tem espessura real
+// e, como os índices vão em ordem de segmento, setDrawRange(0, k·6·RS) desenha só até o ponto k.
+const TUBE_R = 0.03, RS = 6;
+function tubeGeometry(pos, n) {
+  const vtx = new Float32Array(Math.max(1, n) * RS * 3), idx = [];
+  const p = new THREE.Vector3(), t = new THREE.Vector3(), N = new THREE.Vector3(), B = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    t.set(pos[b * 3] - pos[a * 3], pos[b * 3 + 1] - pos[a * 3 + 1], pos[b * 3 + 2] - pos[a * 3 + 2]).normalize();
+    N.crossVectors(up, t); if (N.lengthSq() < 1e-6) N.set(1, 0, 0); N.normalize(); B.crossVectors(t, N);
+    p.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    for (let j = 0; j < RS; j++) {
+      const ang = j / RS * Math.PI * 2, c = Math.cos(ang) * TUBE_R, s = Math.sin(ang) * TUBE_R;
+      vtx.set([p.x + N.x * c + B.x * s, p.y + N.y * c + B.y * s, p.z + N.z * c + B.z * s], (i * RS + j) * 3);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < RS; j++) {
+    const a = i * RS + j, b = i * RS + (j + 1) % RS, c = a + RS, d = b + RS;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(vtx, 3)); g.setIndex(idx);
+  return g;
+}
+const nades = (meta.grenades || []).map(g => {
+  const n = g.path.length / 3, pos = new Float32Array(n * 3), v = new THREE.Vector3();
+  for (let k = 0; k < n; k++) { toV(g.path[k * 3], g.path[k * 3 + 1], g.path[k * 3 + 2], v); pos[k * 3] = v.x; pos[k * 3 + 1] = v.y; pos[k * 3 + 2] = v.z; }
+  const mat = new THREE.MeshBasicMaterial({ color: NADE_HEX[g.type] || '#ffffff', transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+  const line = new THREE.Mesh(tubeGeometry(pos, n), mat); line.visible = false; line.frustumCulled = false; nadeGroup.add(line);
+  // na visão de quem jogou, o começo do tubo sai do olho e cobre a tela: pula os primeiros 80 u
+  let skip = 0; while (skip < n - 1 && Math.hypot(pos[skip * 3] - pos[0], pos[skip * 3 + 1] - pos[1], pos[skip * 3 + 2] - pos[2]) < 0.8) skip++;
+  return { ...g, n, pos, line, mat, skip };
+});
+// projéteis em voo: um InstancedMesh (um draw call)
+const MAX_BALLS = 32;
+const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial(), MAX_BALLS);
+balls.instanceMatrix.setUsage(THREE.DynamicDrawUsage); balls.frustumCulled = false; nadeGroup.add(balls);
+for (let i = 0; i < MAX_BALLS; i++) balls.setColorAt(i, new THREE.Color('#ffffff'));   // cria instanceColor antes do 1º render
+balls.count = 0;
+const ballCol = Object.fromEntries(Object.entries(NADE_HEX).map(([k, c]) => [k, new THREE.Color(c)]));
+// efeitos: smoke = nuvem quase opaca (raio ~144 u), fogo = disco laranja, flash/HE = estouro curto
+// nuvem low-poly (combina com o mapa em flatShading): 8 "bolas" de icosaedro juntas numa geometria só.
+// Raio externo 1,1 e topo em +1,1; com a escala (1,3 · 1,2) fica ~144 u de raio e ~130 u de altura.
+function cloudGeometry() {
+  const puffs = [[0, 0.1, 0, 0.75], [0, 0.55, 0, 0.55]];
+  for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2 + 0.3; puffs.push([Math.cos(a) * 0.55, k % 2 ? 0.25 : -0.1, Math.sin(a) * 0.55, 0.55]); }
+  const pos = [], nor = [];
+  for (const [x, y, z, r] of puffs) {
+    const g = new THREE.IcosahedronGeometry(r, 1);   // não indexada: dá para concatenar direto
+    g.translate(x, y, z); pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); g.dispose();
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return g;
+}
+const NFX = {
+  smoke: { geo: cloudGeometry(), r: 1.3, h: 1.2, grow: 64, fade: 128 },
+  fire: { geo: new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), r: 1.25, grow: 40, fade: 32 },
+  flash: { geo: new THREE.SphereGeometry(1, 20, 14), r: 0.8, life: 20 },
+  he: { geo: new THREE.SphereGeometry(1, 20, 14), r: 1.5, life: 24 },
+};
+const effects = (meta.effects || []).filter(e => NFX[e.type]).map(e => {
+  const f = NFX[e.type];
+  const mat = e.type === 'smoke'
+    ? new THREE.MeshLambertMaterial({ color: '#c3c8d0', emissive: '#4a4e55', flatShading: true, transparent: true, side: THREE.DoubleSide })
+    : new THREE.MeshBasicMaterial({ color: e.type === 'fire' ? '#ff7a1a' : e.type === 'flash' ? '#ffffff' : '#ff6a3d',
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: e.type === 'fire', polygonOffsetFactor: -2 });
+  const mesh = new THREE.Mesh(f.geo, mat); mesh.visible = false;
+  // smoke: centro um pouco acima do chão (a nuvem sobe ~130 u); fogo: rente ao chão
+  toV(e.x, e.y, e.z + (e.type === 'smoke' ? 20 : e.type === 'fire' ? 3 : 20), mesh.position);
+  mesh.renderOrder = e.type === 'smoke' ? 2 : 1;
+  fxGroup.add(mesh);
+  return { ...e, f, mesh, mat, t1: e.type === 'flash' || e.type === 'he' ? e.t0 + f.life : e.t1 };
+});
+const easeOut = k => 1 - Math.pow(1 - k, 3);
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s3 = new THREE.Vector3(), _p3 = new THREE.Vector3();
+function updateNades(t) {
+  nadeGroup.visible = fxGroup.visible = showNades;
+  if (!showNades) return;
+  let nb = 0;
+  for (const g of nades) {
+    const on = t >= g.t0 && t <= g.t1 + LINGER;
+    g.line.visible = on;
+    if (!on) continue;
+    // ponto k está no tick t0 + k*STEP (o último fica exatamente em t1)
+    const ff = Math.min(g.n - 1, (Math.min(t, g.t1) - g.t0) / STEP), k = Math.floor(ff);
+    const own = cam === 'pov' && g.p === pov, from = own ? g.skip : 0;
+    g.line.geometry.setDrawRange(from * 6 * RS, Math.max(0, Math.min(g.n - 1, k) - from) * 6 * RS);
+    g.mat.opacity = t <= g.t1 ? 0.9 : 0.9 * (1 - (t - g.t1) / LINGER);
+    if (t <= g.t1 && nb < MAX_BALLS && !(own && k < g.skip)) {
+      const a = Math.min(1, ff - k), k1 = Math.min(g.n - 1, k + 1), P = g.pos;
+      _p3.set(P[k * 3] + (P[k1 * 3] - P[k * 3]) * a, P[k * 3 + 1] + (P[k1 * 3 + 1] - P[k * 3 + 1]) * a, P[k * 3 + 2] + (P[k1 * 3 + 2] - P[k * 3 + 2]) * a);
+      balls.setMatrixAt(nb, _m4.compose(_p3, _q, _s3.set(1, 1, 1)));
+      balls.setColorAt(nb, ballCol[g.type] || ballCol.decoy); nb++;
+    }
+  }
+  balls.count = nb; balls.instanceMatrix.needsUpdate = true; if (balls.instanceColor) balls.instanceColor.needsUpdate = true;
+  for (const e of effects) {
+    const on = t >= e.t0 && t <= e.t1;
+    e.mesh.visible = on;
+    if (!on) continue;
+    const age = t - e.t0, left = e.t1 - t, f = e.f;
+    if (f.life) {                                        // flash / HE: estoura e some
+      const k = age / f.life, r = f.r * (0.25 + 0.75 * easeOut(k));
+      e.mesh.scale.setScalar(r); e.mat.opacity = 0.85 * (1 - k);
+    } else {
+      const g = REDUCED ? 1 : 0.35 + 0.65 * easeOut(Math.min(1, age / f.grow));
+      const fade = Math.min(1, left / f.fade);
+      if (e.type === 'smoke') { e.mesh.scale.set(f.r * g, f.h * g, f.r * g); e.mat.opacity = 0.93 * fade; e.mat.depthWrite = fade > 0.9; }
+      else { e.mesh.scale.setScalar(f.r * g); e.mat.opacity = (0.68 + (REDUCED ? 0 : 0.1 * Math.sin(t * 0.7))) * fade; }
+    }
+  }
+}
+
 // ------------------------------------------------------------------ estado da UI
 const focusIdx = meta.focus.length ? meta.focus[0] : 0;
 let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
@@ -254,6 +376,9 @@ function setCam(c, animate = true) {
 }
 document.querySelectorAll('#cams button').forEach(b => b.addEventListener('click', () => setCam(b.dataset.cam)));
 $('xray').addEventListener('click', () => setXray(!xray));
+function setNades(v) { showNades = v; $('nades').setAttribute('aria-pressed', v); }
+$('nades').addEventListener('click', () => setNades(!showNades));
+$('nades').hidden = !nades.length && !effects.length;
 function setXray(v) {
   xray = v; $('xray').setAttribute('aria-pressed', v);
   players.forEach(p => { p.mat.depthTest = !v; p.body.renderOrder = v ? 10 : 0; p.mat.transparent = v; p.mat.opacity = v ? 0.9 : 1; p.mat.needsUpdate = true; });
@@ -414,6 +539,7 @@ addEventListener('keydown', e => {
   else if (k === 'e' || k === 'E') nextMistake(e.shiftKey ? -1 : 1, 'keyboard');
   else if (k === '1') setCam('pov', false); else if (k === '2') setCam('free', false); else if (k === '3') setCam('top', false);
   else if (k === 'x' || k === 'X') setXray(!xray);
+  else if (k === 'g' || k === 'G') setNades(!showNades);
   else if (k === 'Escape') { hideCard(); togglePanel(false); }
 });
 
@@ -490,6 +616,7 @@ function update() {
     i--;
   }
   trGeo.setDrawRange(0, n * 2); trGeo.attributes.position.needsUpdate = true; trGeo.attributes.color.needsUpdate = true;
+  updateNades(tick);
   // placar e relógio
   const rd = roundAt(tick);
   const [us, them] = score(tick);
@@ -547,11 +674,13 @@ function loop(now) {
   }
   if (cam === 'free') controls.update();
   update();
+  if (cam === 'top') camera.lookAt(controls.target);   // de cima: sem OrbitControls, orienta à mão
   renderer.render(scene, camera);
 }
 
 // gancho para testes automáticos e para depurar no console
-window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine };
+window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine,
+  grenades: nades, effects, setNades };
 
 setCam(cam, false);
 $('loading').remove();
