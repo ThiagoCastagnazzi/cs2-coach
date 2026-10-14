@@ -120,6 +120,10 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
 - **Radar (CS-38):** minimapa no canto inferior esquerdo (tecla `M` ou Configurações): pontos por time com o traço da
   mira, X nos mortos, smokes e fogo, o jogador da câmera com anel branco; contorno mais claro = andar de cima. Clique
   num ponto para ver por aquele jogador; clique no fundo leva a câmera "Órbita" para aquele lugar.
+- **Linha do tempo e rounds (CS-39):** na linha do tempo, seus abates (traço branco), suas mortes (vermelho) e a
+  bomba (losango: laranja = plantada, azul = desarmada, vermelho = explodiu); passando o mouse aparece o round, o
+  relógio e o que aconteceu. Cada botão de round mostra quantos abates você fez (`2K`) e fica com o número vermelho se
+  você morreu.
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -266,6 +270,7 @@ cs2-coach/
 | `grenades` | lançamento | `id, type (smoke/flash/he/molotov/decoy), player, team, start, end` (end = pousou/estourou) |
 | `grenade_paths` | lançamento × tick | `id, tick, X, Y, Z` (de `start` a `end`) |
 | `effects` | smoke/fogo/estouro | `type (smoke/fire/flash/he), start, end, X, Y, Z, player` (flash/he: start = end) |
+| `bombs` | evento da bomba | `tick, type (planted/defused/exploded), player` |
 
 - `player` = SteamID64 em texto (bots viram `BOT:<nick>`).
 - `team`: 2 = T, 3 = CT.
@@ -301,6 +306,8 @@ accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit
   A → para a esquerda, Shift → ~70 u/s; em 13/13 tiros imprecisos havia W/A/S/D apertado no clique e em 9/11
   counter-strafes aparecem A **e** D nos 300 ms antes do tiro. Jogador morto aparece com lixo (ex.: JUMP): filtre `alive`.
   Vem `float64` quando há NaN — `parsing.buttons_to_keys` trata.
+- Bomba (`bomb_planted/defused/exploded`): o campo `site` é o **índice da entidade** do bombsite (Mirage: 184/185),
+  não "A"/"B". Na Mirage de teste: 7 plantas, 1 desarme, 2 explosões.
 - `round_end.total_rounds_played` é contado **diferente** entre versões de demo, e o aquecimento pode ter
   vários reinícios. `parsing._rounds` usa o **último** `round_freeze_end` de cada round como início e o
   primeiro `round_end` depois dele como fim. `winner` pode vir `2/3` ou `"T"/"CT"`.
@@ -615,6 +622,9 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   do jogador mais alto da partida (`mapBox`), então telhados mais altos que isso não entram e os corredores aparecem.
   Funciona com mapa, mapa com textura e nuvem de pontos, sem arquivo novo da Valve. O quadrado é a caixa das posições
   dos jogadores com 8% de folga. Pontos/mira/efeitos são redesenhados no canvas 2D a cada frame.
+- **Linha do tempo (CS-39):** `meta.bombs` = `{t, type, p}`. Todas as marcas entram em `tlEvents` (abate/morte do
+  jogador analisado, bomba, erros) e o tooltip mostra o evento a até 6 px do cursor ou o relógio do round naquele ponto;
+  só com mouse (`pointerType`), nunca no toque. Abates/morte por round contam do início do freeze até o próximo round.
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
   `setCam`, `slots`, `settings`, `setSetting`, `momentUrl`, `screenOf` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`

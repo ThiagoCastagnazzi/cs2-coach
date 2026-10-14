@@ -196,6 +196,9 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
         "inaccurate": sorted(INACCURATE),
         "has_keys": has_keys, "key_names": KEY_NAMES, "keys_window": KEYS_WINDOW,
         "grenades": grenades, "effects": effects,
+        "bombs": [] if getattr(match, "bombs", None) is None else [
+            {"t": int(b.tick), "type": b.type, "p": pid(b.player)}
+            for b in match.bombs.itertuples(index=False) if b.tick >= t0],
     }
     return meta, frames
 

@@ -185,6 +185,18 @@ body.card-on .radar { display: none; }
 @media (max-height: 780px) and (min-width: 761px) { .radar { width: 170px; height: 170px; } }
 @media (max-width: 760px) { .radar { width: 150px; height: 150px; top: 54px; bottom: auto !important; left: 12px; } body.roster-on .radar { display: none; } }
 
+/* linha do tempo e rounds (CS-39) */
+.timeline .mk.kill { background: #fff; height: 8px; top: 3px; }
+.timeline .mk.death { background: var(--critical-ink); width: 3px; height: 9px; top: 2px; margin-left: -1.5px; }
+.timeline .bm { position: absolute; top: 0; width: 7px; height: 7px; margin-left: -3.5px; transform: rotate(45deg); border-radius: 1px; pointer-events: none; }
+.timeline .bm.planted { background: var(--warning); } .timeline .bm.defused { background: var(--ct); } .timeline .bm.exploded { background: var(--critical); }
+.tltip { position: absolute; bottom: 30px; transform: translateX(-50%); padding: 6px 10px; border-radius: 9px; font-size: 12px; white-space: nowrap; pointer-events: none; opacity: 0; display: grid; gap: 1px; z-index: 6; }
+.tltip.on { opacity: 1; }
+.tltip b { font: 600 11px var(--mono); color: var(--ink-2); } .tltip span { color: var(--ink); }
+.rb { grid-template-rows: auto auto; align-content: center; line-height: 1.05; }
+.rb .kk2 { font: 600 8.5px var(--mono); color: var(--good-ink); letter-spacing: -.02em; }
+.rb.died .n { color: var(--critical-ink); }
+
 /* cartão do erro */
 .mcard { position: absolute; left: 12px; bottom: 92px; width: min(420px, calc(100% - 24px)); z-index: 6; padding: 16px; border-radius: 16px; display: none; }
 .mcard.on { display: block; animation: pop 200ms var(--ease-out); transform-origin: bottom left; }
@@ -386,6 +398,7 @@ body.panel-on .killfeed { transform: translateX(-372px); }
     <div class="rounds" id="rounds" aria-label="Rounds"></div>
     <div class="timeline" id="timeline" aria-label="Linha do tempo">
       <div class="tr"></div><div id="segs"></div><div class="prog" id="prog"></div><div id="marks"></div><div class="head" id="head"></div>
+      <div class="tltip glass" id="tlTip" role="tooltip"></div>
     </div>
     <div class="controls">
       <button class="ib press" id="prevRound" title="Round anterior ( [ )" aria-label="Round anterior" type="button"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 3v10M12.5 3.5L6 8l6.5 4.5z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>

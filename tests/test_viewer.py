@@ -304,3 +304,24 @@ def test_playback_erro_tem_adversario():
     meta, _ = build_playback(m, enrich_shots(m), analyze(m))
     keys = [p["key"] for p in meta["players"]]
     assert meta["mistakes"][0]["opp"] == keys.index("b")                   # o tiro acertou "b"
+
+
+def test_build_bombs_e_meta():
+    from cs2coach.parsing import build_bombs
+    ev = {
+        "bomb_planted": pd.DataFrame({"tick": [500, 100], "user_steamid": ["7656", "7657"], "user_name": ["a", "b"], "site": [184, 185]}),
+        "bomb_defused": pd.DataFrame({"tick": [560], "user_steamid": ["7658"], "user_name": ["c"], "site": [184]}),
+        "bomb_exploded": pd.DataFrame(columns=["tick", "user_steamid", "user_name"]),
+    }
+    b = build_bombs(ev)
+    assert list(b["tick"]) == [100, 500, 560]                       # em ordem de tempo
+    assert list(b["type"]) == ["planted", "planted", "defused"]
+    assert b.iloc[2]["player"] == "7658"
+    assert build_bombs({}).empty
+    m = make_match()
+    t = m.ticks
+    m.ticks = t.assign(health=100, duck=0.0, weapon=pd.Categorical(["AK-47"] * len(t)))
+    m.bombs = pd.DataFrame([{"tick": 200, "type": "planted", "player": "a"}])
+    meta, _ = build_playback(m, enrich_shots(m), analyze(m))
+    keys = [p["key"] for p in meta["players"]]
+    assert meta["bombs"] == [{"t": 200, "type": "planted", "p": keys.index("a")}]
