@@ -112,7 +112,12 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
 
     kills = [{"t": int(r.tick), "a": pid(r.attacker), "v": pid(r.victim), "w": str(r.weapon), "hs": bool(r.headshot)}
              for r in match.deaths.itertuples(index=False) if r.tick >= t0]
-    shot_ev = [[int(r.tick), pid(r.player)] for r in match.shots.itertuples(index=False) if r.tick >= t0]
+    # vítima de cada tiro (CS-60): o player_hurt sai no mesmo tick do tiro; o traçante termina nela
+    hit_of = {}
+    for r in match.hurts.itertuples(index=False):
+        hit_of.setdefault((int(r.tick), r.attacker), r.victim)
+    shot_ev = [[int(r.tick), pid(r.player), pid(hit_of.get((int(r.tick), r.player)))]
+               for r in match.shots.itertuples(index=False) if r.tick >= t0]
 
     focus = [p["player"] for p in report["players"]]
     # erros de todos os jogadores (CS-54): o visualizador mostra os do jogador que você está vendo; o ★ é o `focus`

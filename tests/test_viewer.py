@@ -147,6 +147,7 @@ def test_playback_frames_e_eventos():
     assert meta["mistakes"] and meta["mistakes"][0]["t"] == 300
     assert meta["kills"][0]["v"] == [p["key"] for p in meta["players"]].index("b")
     assert meta["rounds"][0]["n"] == 1
+    assert meta["shots"] == [[300, a, [p["key"] for p in meta["players"]].index("b")]]   # tiro → vítima (CS-60)
 
 
 def test_buttons_to_keys_mapeia_bits_do_demoparser():

@@ -646,7 +646,12 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
     teste é um valor por time (todos os TR iguais, todos os CT iguais) e não bate com MurmurHash2/64 do caminho
     do modelo; por isso o agente é o padrão de cada time. `CCSPlayerPawn.m_iItemDefinitionIndex` (5030–5034) é a luva.
 - Câmeras: visão do jogador (olho, yaw/pitch, FOV 74° vertical ≈ 90° do CS em 4:3), livre (OrbitControls), de cima.
-- Traçantes: linha do olho na direção da mira nos 6 ticks após cada tiro (amarelo = jogador analisado).
+- Traçantes: linha do olho na direção da mira nos 6 ticks após cada tiro (amarelo = jogador analisado). **Param onde o
+  tiro parou (CS-60):** `meta.shots` = `[tick, atirador, vítima]` (vítima do `player_hurt` do mesmo tick, −1 sem dano);
+  com vítima, o traçante vai até o peito dela (projeção no raio, posição do tick anterior); sem vítima, até a primeira
+  parede (raio na BVH do mapa, `tracerLen`, guardado por tiro). A BVH agora é montada ao abrir, sem aviso, e serve também
+  à 3ª pessoa. O material usa profundidade: antes era `depthTest: false` com 3000 u fixos, e tiros do outro lado do
+  mapa apareciam através das paredes. Dust2, rounds 3–6: 409 traçantes, nenhum chega a 3000 u, mediana 645 u.
 - Placar "VOCÊ × ELES" calculado pelo lado do jogador em cada round; relógio 1:55; kill feed de 5 s.
 - Modo erros: `playMistake` volta 160 ticks e toca na velocidade escolhida; pausa no tick do
   tiro e mostra o cartão. **A velocidade só muda pelos botões 0,25×…4× (CS-57)**: rever erro/duelo e fechar o
