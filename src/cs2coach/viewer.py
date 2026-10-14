@@ -26,16 +26,20 @@ STATIC = Path(__file__).parent / "viewer_static"
 VENDOR = Path(__file__).parent / "report" / "vendor"
 
 
-def prepare(match, player_filter: str | None, map_file: Path | None) -> dict[str, bytes]:
-    """Monta tudo o que o navegador vai pedir, já em bytes."""
+def prepare(match, player_filter: str | None, map_file: Path | None,
+            tex_file: Path | None = None) -> dict[str, bytes]:
+    """Monta tudo o que o navegador vai pedir, já em bytes. `tex_file` (.cs2tex) tem prioridade sobre o .cs2map."""
     report = analyze(match, DEFAULT_CONFIG, player_filter=player_filter)
     shots = enrich_shots(match, DEFAULT_CONFIG)
     meta, frames = build_playback(match, shots, report)
-    meta["has_map_mesh"] = bool(map_file and map_file.exists())
+    meta["has_map_tex"] = bool(tex_file and tex_file.exists())
+    meta["has_map_mesh"] = bool(map_file and map_file.exists()) and not meta["has_map_tex"]
     meta["summary"] = [{"player": p["player"], "name": p["name"], "stats": p["stats"],
                         "diagnostics": p["diagnostics"]} for p in report["players"]]
     files = {"/api/meta.json": json.dumps(meta, ensure_ascii=False).encode(), "/api/frames.bin": frames}
-    if meta["has_map_mesh"]:
+    if meta["has_map_tex"]:
+        files["/api/maptex.bin"] = tex_file.read_bytes()
+    elif meta["has_map_mesh"]:
         files["/api/map.bin"] = map_file.read_bytes()
     else:
         cloud = build_map_cloud(match.ticks)

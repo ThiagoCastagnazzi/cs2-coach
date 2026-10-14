@@ -109,11 +109,25 @@ def _get_map(map_name: str, args) -> Path | None:
         return None
 
 
+def _get_textured_map(map_name: str, args) -> Path | None:
+    from .maptex import ensure_textured_map
+    try:
+        return ensure_textured_map(map_name, MAPS_DIR, TOOLS_DIR, cs2=getattr(args, "cs2", None),
+                                   force=getattr(args, "force", False), log=lambda m: console.print(f"[dim]{m}[/]"))
+    except Exception as e:  # noqa: BLE001 — o mapa sem textura continua valendo
+        console.print(f"[yellow]Não consegui gerar o mapa com texturas ({e}).[/]")
+        return None
+
+
 def cmd_map(args: argparse.Namespace) -> None:
     for name in args.maps:
         path = _get_map(name, args)
         if path:
             console.print(f"[green]Pronto:[/] {path.resolve()}")
+        if args.textures:
+            tex = _get_textured_map(name, args)
+            if tex:
+                console.print(f"[green]Pronto (texturas):[/] {tex.resolve()}")
 
 
 def cmd_view(args: argparse.Namespace) -> None:
@@ -122,9 +136,12 @@ def cmd_view(args: argparse.Namespace) -> None:
     with console.status(f"Lendo {demo.name}..."):
         match = load_demo(demo)
     map_file = None if args.no_map else _get_map(match.map_name, args)
+    tex_file = None if args.no_map or args.no_textures else MAPS_DIR / f"{match.map_name}.cs2tex"
+    if tex_file and not tex_file.exists():
+        tex_file = None   # não gera sozinho (é pesado): `cs2coach map --textures <mapa>`
     with console.status("Preparando o visualizador..."):
         try:
-            files = prepare(match, _default_player(args), map_file)
+            files = prepare(match, _default_player(args), map_file, tex_file)
         except ValueError as e:
             console.print(f"[red]{e}[/]")
             sys.exit(1)
@@ -159,12 +176,15 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--errors", action="store_true", help="já abre no modo 'Meus erros'")
     v.add_argument("--cs2", help="pasta game/csgo do CS2, se não for achada sozinha")
     v.add_argument("--no-map", action="store_true", help="não extrai o mapa 3D (usa a nuvem de pontos)")
+    v.add_argument("--no-textures", action="store_true", help="usa o mapa sem texturas mesmo se existir o .cs2tex")
     v.set_defaults(func=cmd_view)
 
     mp = sub.add_parser("map", help="extrai o mapa 3D do seu CS2 (ex.: cs2coach map de_dust2 de_mirage)")
     mp.add_argument("maps", nargs="+")
     mp.add_argument("--cs2", help="pasta game/csgo do CS2")
     mp.add_argument("--force", action="store_true", help="extrai de novo mesmo se já existir")
+    mp.add_argument("--textures", action="store_true",
+                    help="também gera o mapa com texturas (maps/<mapa>.cs2tex, ~20 MB); o visualizador usa se existir")
     mp.set_defaults(func=cmd_map)
     return ap
 

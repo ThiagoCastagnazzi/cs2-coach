@@ -80,6 +80,7 @@ Dê dois cliques em **`ver.bat`** (ou arraste uma `.dem` em cima dele). Ele abre
 cs2coach view demos\partida.dem -p "seu nick"   :: abre o visualizador
 cs2coach view --errors                          :: já abre com o painel "Meus erros"
 cs2coach map de_dust2 de_mirage                 :: só extrai mapas (cache em maps\)
+cs2coach map --textures de_dust2                :: também gera o mapa com as texturas do jogo (~1–3 min, 8–32 MB)
 ```
 
 - **Quem é você:** crie `jogador.txt` na pasta do projeto com seu nick ou SteamID64 na 1ª linha.
@@ -87,6 +88,9 @@ cs2coach map de_dust2 de_mirage                 :: só extrai mapas (cache em ma
 - **Primeira vez em cada mapa:** o programa acha o CS2 (Steam), baixa o Source2Viewer-CLI para
   `tools\` e exporta o mapa para `maps\<mapa>.cs2map` (~1 min, 2–8 MB). Nas próximas vezes é instantâneo.
   Os 9 mapas do Active Duty foram testados (ver "Mapas testados" na Fase 1.6).
+- **Com texturas:** `cs2coach map --textures <mapa>` gera `maps\<mapa>.cs2tex` com as texturas reais do seu CS2.
+  O visualizador usa sozinho se o arquivo existir (`cs2coach view --no-textures` volta para o mapa só com cores).
+  Precisa do Pillow (`setup.bat` ou `pip install -e ".[dev]"` de novo).
   Se não achar o CS2: `--cs2 "...\Counter-Strike Global Offensive\game\csgo"`. Sem mapa, usa a nuvem de pontos.
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
@@ -138,7 +142,7 @@ As tasks do projeto ficam no Linear: **https://linear.app/cs-coach-demo/team/CS/
 | Fase 3 — Visibilidade, duelos e peeks | CS-7, CS-19, CS-21, CS-22 |
 | Fase 4 — Sensibilidade, benchmark e ML | CS-8, CS-9, CS-23 |
 | Fase 5 — Coach com IA e automação | CS-10, CS-11, CS-12 |
-| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26 |
+| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26, CS-27, CS-28, CS-29, CS-30 |
 
 Convenções (fluxo completo em **`CONTRIBUTING.md`** — siga sempre):
 - **1 task = 1 branch = 1 PR = 1 merge (squash).** Nada direto na `main`.
@@ -202,6 +206,7 @@ cs2-coach/
 │   ├── analysis.py         ← orquestra detectores, métricas, diagnóstico
 │   ├── replay.py           ← dados do mapa 3D e do replay do relatório (binário compacto)
 │   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
+│   ├── maptex.py           ← mapa com texturas (opcional) → maps/<mapa>.cs2tex
 │   ├── playback.py         ← partida inteira em frames (todos os jogadores) para o visualizador
 │   ├── viewer.py           ← servidor local (127.0.0.1) do visualizador
 │   ├── viewer_static/      ← index.html + app.js do visualizador (three.js)
@@ -393,8 +398,7 @@ do CS2 instalado no PC do usuário e o resto é nosso.
 1. `find_cs2_csgo_dir`: `--cs2` → `CS2_PATH` → Steam (`libraryfolders.vdf`).
 2. `ensure_vrf`: baixa `cli-<plataforma>.zip` do ValveResourceFormat (versão fixada em `VRF_VERSION`).
 3. `export_glb`: `Source2Viewer-CLI -i maps/<mapa>.vpk --vpk_filepath maps/<mapa>.vmap_c --gltf_export_format glb --game gameinfo.gi -d`
-   — **só geometria** (sem `--gltf_export_materials`: com materiais estoura memória e, no VRF 20.0,
-   os shaders do CS2 atual (VCS v72) não são suportados, então as texturas das paredes não saem).
+   — **só geometria**, o caminho leve e padrão. O mapa com texturas é opcional e fica em `maptex.py` (abaixo).
 4. `bake`: aplica matrizes dos nós; **eixos: glTF (x, y, z) em metros → CS (z, x, y) / 0,0254**
    (conferido: 97% das posições reais dos jogadores caem sobre um piso; outras orientações dão 19–58%);
    descarta `SKIP` (blocklight, overlays, fios, cartões de poeira/vapor/luz/brilho, metrô fora do mapa);
@@ -407,6 +411,39 @@ do CS2 instalado no PC do usuário e o resto é nosso.
    Ancient 285 → 135 s (3 passadas por causa do orçamento), Vertigo 24 → 4 s.
 5. Formato `.cs2map` (zlib): `[u32 tamanho][header JSON][int16 xyz][u8 cor][u32 índices]`.
    O header guarda a `palette` e a `cell` usadas, então mapas antigos continuam abrindo com as cores deles.
+
+**Mapa com texturas (`maptex.py`, CS-14, opcional)**
+- Exporta com `--gltf_export_materials`. **Fato verificado:** no VRF 20.0 os shaders do CS2 (VCS v72) não são
+  lidos, então ~3,6 mil avisos "Only VCS file versions 59 through 71" saem para rugosidade/AO/normal/tint, **mas
+  a textura de cor sai mesmo assim**: na Dust2, 714 de 715 materiais têm `baseColorTexture` (99,99% dos
+  triângulos), com o tint em `baseColorFactor` e `alphaMode` MASK (folhas) / BLEND. (A nota antiga de que
+  "estoura a memória" era da VM; aqui leva 12 s e ~1,3 GB de glb+PNG num diretório temporário.)
+- Simplificação: o mesmo clustering de 6 u, mas a chave inclui a **UV em degraus de 1/16** (`UV_STEP`) para não
+  juntar vértices através de costura de UV; orçamento `MAX_TEX_TRIANGLES` = 2 M (célula sobe até 2×).
+- Texturas reduzidas a 512 px (`TEX_SIZE`) em WebP q80; alpha só onde o material não é OPAQUE; imagens
+  repetidas entram uma vez.
+- Formato `.cs2tex`: `b"CS2T"` + u32 + header JSON (materiais com `image`, `color`, `alpha`, `cutoff`,
+  `start`/`count` em triângulos; imagens com `offset`/`length`) + geometria zlib (int16 xyz, float32 uv,
+  u32 índices, por material) + WebP. Formato próprio em vez de glTF/`GLTFLoader`: mesmo caminho do `.cs2map`,
+  nada novo em `vendor/` e controle do tamanho.
+- Navegador: `createImageBitmap` + `THREE.Texture` com `flipY = false` (UV no padrão glTF), `RepeatWrapping`,
+  `SRGBColorSpace`, anisotropia 8; um `MeshLambertMaterial` por grupo (`flatShading`, `alphaTest` no MASK,
+  `transparent` no BLEND). Mesma luz do mapa sem textura.
+
+| Mapa | Triângulos | Célula | Texturas | Tamanho |
+|---|---|---|---|---|
+| Dust2 | 1,63 M | 6 u | 227 | 20,1 MB |
+| Mirage | 603 k | 6 u | 270 | 13,0 MB |
+| Inferno | 2,28 M | 11,7 u | 240 | 27,9 MB |
+| Nuke | 1,12 M | 6 u | 199 | 12,0 MB |
+| Ancient | 3,13 M | 11,7 u | 97 | 32,3 MB |
+| Anubis | 1,75 M | 6 u | 199 | 20,1 MB |
+| Train | 1,96 M | 7,5 u | 233 | 25,1 MB |
+| Overpass | 1,60 M | 6 u | 301 | 22,8 MB |
+| Vertigo | 847 k | 6 u | 155 | 8,5 MB |
+
+`cs2coach map --textures` nos 8 mapas além da Dust2: 23 min 40 s (Ancient e Inferno são os lentos: 3 passadas
+pelo orçamento). Ancient fica acima de 2 M triângulos mesmo com célula 2×; o orçamento só sobe a célula até 2×.
 
 **Mapas testados (CS-15, CS2 de out/2026, VRF 20.0)** — `cs2coach map <9 mapas> --force` = 7 min 50 s no total:
 
@@ -470,7 +507,9 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   em `?cam=top` deixava a câmera olhando para o horizonte).
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades` (testes e depuração).
 
-**Limitações**: sem texturas (ver acima); jogadores são cápsulas (não usamos modelos da Valve);
+**Limitações**: o mapa com texturas é opcional (`--textures`) e usa só a textura de cor: camadas de blend
+(segunda textura pintada por vértice), normal map e detalhes não entram; alguns decals de sujeira com
+transparência aparecem como manchas escuras ao pé das paredes; jogadores são cápsulas (não usamos modelos da Valve);
 cores por nome de malha (Nuke: telhados de metal saem cor de telha porque o nome tem "roof"); no Ancient a copa
 das árvores esconde boa parte do mapa na câmera de cima;
 a interpolação é linear entre frames de 2 ticks. Granadas: o fogo é um disco no ponto do `inferno_startburn`

@@ -61,7 +61,10 @@ const camera = new THREE.PerspectiveCamera(74, 1, 0.02, 600);   // ~90° horizon
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.1; controls.enabled = false;
 
-if (meta.has_map_mesh) {
+if (meta.has_map_tex) {
+  setLoading('Carregando o mapa com texturas…');
+  await loadTextured();
+} else if (meta.has_map_mesh) {
   setLoading('Montando o mapa…');
   await loadMesh();
 } else {
@@ -95,11 +98,55 @@ async function loadMesh() {
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
   scene.add(mesh);
+  daylight();
+}
+
+function daylight() {
   scene.background = new THREE.Color('#aebfd2');
   scene.fog = new THREE.Fog('#aebfd2', 40, 140);
   scene.add(new THREE.HemisphereLight('#e9eef7', '#7a6a55', 1.7));
   const sun = new THREE.DirectionalLight('#ffe4bf', 2.4); sun.position.set(-30, 60, 25); scene.add(sun);
   const fill = new THREE.DirectionalLight('#bcd2ff', 0.5); fill.position.set(40, 20, -30); scene.add(fill);
+}
+
+// .cs2tex (CS-14): "CS2T" + u32 + header JSON + geometria zlib (int16 xyz, float32 uv, u32 índices,
+// ordenada por material) + imagens WebP. Ver maptex.py.
+async function loadTextured() {
+  const buf = await (await fetch('/api/maptex.bin')).arrayBuffer();
+  const hl = new DataView(buf).getUint32(4, true);
+  const h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
+  const o = 8 + hl, nv = h.vertices, nt = h.triangles;
+  const geo = await new Response(new Blob([new Uint8Array(buf, o, h.geometry_length)]).stream()
+    .pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+  const p16 = new Int16Array(geo, 0, nv * 3);
+  const uv = new Float32Array(geo.slice(nv * 6, nv * 14));         // slice: o offset pode não ser múltiplo de 4
+  const idx = new Uint32Array(geo.slice(nv * 14, nv * 14 + nt * 12));
+  const pos = new Float32Array(nv * 3);
+  for (let i = 0; i < nv; i++) { pos[i * 3] = p16[i * 3] * S; pos[i * 3 + 1] = p16[i * 3 + 2] * S; pos[i * 3 + 2] = -p16[i * 3 + 1] * S; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  setLoading('Carregando as texturas…');
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const textures = await Promise.all(h.images.map(async im => {
+    const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, o + im.offset, im.length)], { type: im.mime }));
+    const t = new THREE.Texture(bmp);
+    t.flipY = false;                                                // UV no padrão glTF (origem em cima)
+    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = Math.min(8, maxAniso); t.needsUpdate = true;
+    return t;
+  }));
+  const mats = h.materials.map((m, k) => {
+    g.addGroup(m.start * 3, m.count * 3, k);
+    return new THREE.MeshLambertMaterial({
+      map: m.image >= 0 ? textures[m.image] : null, color: new THREE.Color(...m.color),
+      flatShading: true, side: THREE.DoubleSide,
+      alphaTest: m.alpha === 'MASK' ? m.cutoff : 0, transparent: m.alpha === 'BLEND', depthWrite: m.alpha !== 'BLEND',
+    });
+  });
+  scene.add(new THREE.Mesh(g, mats));
+  daylight();
 }
 
 async function loadCloud() {
