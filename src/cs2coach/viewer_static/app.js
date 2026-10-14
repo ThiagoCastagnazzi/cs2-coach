@@ -619,7 +619,7 @@ setRoster(rosterOn);
 // Salvas no navegador. localStorage pode faltar (aba anônima, bloqueado): aí vale só nesta sessão.
 const PHONE = matchMedia('(max-width: 760px)').matches;
 const SETTINGS_KEY = 'cs2coach.settings.v1';
-const SET_DEFAULTS = { labels: true, tracers: true, keys: true, speedo: true, crosshair: true, roster: !PHONE, fov: 90 };
+const SET_DEFAULTS = { labels: true, tracers: true, keys: true, speedo: true, crosshair: true, roster: !PHONE, fov: 90, follow: 'killer' };
 const SET_ITEMS = [
   ['roster', 'Lista de jogadores', 'L'],
   ['labels', 'Nomes sobre os jogadores'],
@@ -650,6 +650,9 @@ function applySetting(key) {
   else if (key === 'keys') document.body.classList.toggle('keys-off', !v);
   else if (key === 'speedo') document.body.classList.toggle('speedo-off', !v);
   else if (key === 'crosshair') document.body.classList.toggle('xhair-off', !v);
+  else if (key === 'follow') {
+    document.querySelectorAll('#followSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  }
   else if (key === 'fov') {
     camera.fov = vfovOf(+v); camera.updateProjectionMatrix();
     $('fovIn').value = v; $('fovOut').textContent = `${v}°`;
@@ -657,6 +660,7 @@ function applySetting(key) {
 }
 function setSetting(key, v) { settings[key] = v; applySetting(key); saveSettings(); }
 $('fovIn').addEventListener('input', e => setSetting('fov', +e.target.value));
+document.querySelectorAll('#followSeg button').forEach(b => b.addEventListener('click', () => setSetting('follow', b.dataset.v)));
 function toggleSettings(v = !$('settings').classList.contains('on')) {
   $('settings').classList.toggle('on', v); $('setBtn').setAttribute('aria-expanded', v);
 }
@@ -942,6 +946,58 @@ addEventListener('keydown', e => {
   }
 });
 
+// ------------------------------------------------------------------ seguir ao morrer (CS-35)
+// Só tocando para frente e fora do "Meus erros". A troca vem 1,5 s depois da morte (dá para ver a morte);
+// voltar na linha do tempo ou trocar de jogador à mão cancela.
+const FOLLOW_DELAY = 96;
+let followPending = null, prevPovAlive = null, prevPov = -1, prevTickF = 0;
+function checkFollow(ps) {
+  const alive = ps.present && ps.alive;
+  if (pov !== prevPov || tick < prevTickF) { followPending = null; prevPovAlive = alive; prevPov = pov; prevTickF = tick; return; }
+  if (playing && !activeMistake && settings.follow !== 'stay' && prevPovAlive && ps.present && !ps.alive) {
+    const k = killsSorted.findLast?.(e => e.v === pov && e.t <= tick + 1) ?? [...killsSorted].reverse().find(e => e.v === pov && e.t <= tick + 1);
+    followPending = { at: (k ? k.t : tick) + FOLLOW_DELAY, killer: k && k.a !== pov ? k.a : -1, team: ps.ct };
+  }
+  if (followPending && (tick < followPending.at - FOLLOW_DELAY - 2)) followPending = null;
+  if (followPending && playing && tick >= followPending.at) {
+    const f = followPending; followPending = null;
+    const isAlive = i => i >= 0 && players[i].s.present && players[i].s.alive;
+    let next = settings.follow === 'killer' && isAlive(f.killer) ? f.killer : -1;
+    if (next < 0) next = slots.find(i => i >= 0 && i !== pov && isAlive(i) && players[i].s.ct === f.team) ?? -1;
+    if (next >= 0) { setPov(next); prevPov = pov; }
+  }
+  prevPovAlive = alive; prevTickF = tick;
+}
+
+// ------------------------------------------------------------------ clicar no jogador para ver (CS-35)
+// O mais perto do clique (até 40 px) do segmento pé→cabeça projetado na tela; arrastar a câmera não conta.
+const PICK_PX = 40;
+function pickPlayer(cx, cy) {
+  let best = -1, bd = PICK_PX;
+  for (const pl of players) {
+    const sc = pl.scr; if (!sc || !sc.vis) continue;
+    const dx = sc.hx - sc.fx, dy = sc.hy - sc.fy, L2 = dx * dx + dy * dy || 1;
+    const u = Math.max(0, Math.min(1, ((cx - sc.fx) * dx + (cy - sc.fy) * dy) / L2));
+    const d = Math.hypot(cx - (sc.fx + dx * u), cy - (sc.fy + dy * u));
+    if (d < bd) { bd = d; best = pl.i; }
+  }
+  return best;
+}
+{
+  const cv = renderer.domElement; let down = null;
+  const local = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointerdown', e => { down = local(e); });
+  cv.addEventListener('pointerup', e => {
+    if (!down) return; const [x, y] = local(e), moved = Math.hypot(x - down[0], y - down[1]); down = null;
+    if (moved > 5) return;
+    const i = pickPlayer(x, y);
+    if (i >= 0 && i !== pov) setPov(i);
+  });
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    cv.addEventListener('pointermove', e => { if (e.buttons) return; const [x, y] = local(e); cv.style.cursor = pickPlayer(x, y) >= 0 ? 'pointer' : ''; });
+  }
+}
+
 // ------------------------------------------------------------------ quadro a quadro
 const sv = {}, v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
 let lastKfKey = '', lastSec = -1;
@@ -977,9 +1033,14 @@ function update() {
         if (on.lastEm !== em) { for (const m of on.mats) m.emissive?.setScalar(em); on.lastEm = em; }
       }
     }
-    // rótulo
+    // rótulo (e posição na tela para o clique, CS-35)
+    pl.scr = pl.scr || {}; pl.scr.vis = false;
     if (show && !hidePov) {
+      toV(s.x, s.y, s.z, v2).project(camera);
+      pl.scr.fx = (v2.x * 0.5 + 0.5) * W; pl.scr.fy = (-v2.y * 0.5 + 0.5) * H;
       eyeOf(s, v1).y += 0.2; v1.project(camera);
+      pl.scr.hx = (v1.x * 0.5 + 0.5) * W; pl.scr.hy = (-v1.y * 0.5 + 0.5) * H;
+      pl.scr.vis = v1.z < 1 && v2.z < 1 && Math.abs(v1.x) < 1.05 && Math.abs(v1.y) < 1.05;
       const vis = v1.z < 1 && Math.abs(v1.x) < 1.1 && Math.abs(v1.y) < 1.1;
       const dist = camera.position.distanceTo(eyeOf(s, v2));
       if (vis && (xray || dist < 35 || cam !== 'pov')) {
@@ -991,7 +1052,9 @@ function update() {
     } else pl.lbl.style.display = 'none';
   }
   // câmera
-  const ps = stateAt(pov, tick, sv);
+  let ps = stateAt(pov, tick, sv);
+  checkFollow(ps);
+  ps = stateAt(pov, tick, sv);                          // pode ter trocado de jogador agora
   if (cam === 'pov' && ps.present) {
     eyeOf(ps, camera.position);
     camera.lookAt(v1.copy(camera.position).add(dirOf(ps, v2)));
@@ -1102,7 +1165,7 @@ function loop(now) {
 
 // gancho para testes automáticos e para depurar no console
 window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine,
-  grenades: nades, effects, setNades, setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
+  grenades: nades, effects, setNades, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
 setCam(cam, false);
