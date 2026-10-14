@@ -197,6 +197,29 @@ body.card-on .radar { display: none; }
 .rb .kk2 { font: 600 8.5px var(--mono); color: var(--good-ink); letter-spacing: -.02em; }
 .rb.died .n { color: var(--critical-ink); }
 
+/* abrir outra demo e menu "Mais" no celular (CS-40) */
+.sheet .sub { margin: 2px 0 10px; font-size: 12px; color: var(--ink-3); } .sheet code { font: 11.5px var(--mono); }
+.dlist { list-style: none; margin: 0 -6px; padding: 0; display: grid; gap: 2px; }
+.drow { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; cursor: pointer; text-align: left; }
+.drow .nm { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drow .mt { grid-column: 1; font: 500 11px var(--mono); color: var(--ink-3); }
+.drow .cur { grid-row: 1 / 3; grid-column: 2; align-self: center; font-size: 11px; font-weight: 600; color: var(--good-ink); }
+.drow[aria-current="true"] { background: var(--raise-2); cursor: default; }
+.bar { position: relative; }
+.more { display: contents; }
+.ib.more-btn { display: none; }
+@media (max-width: 760px) {
+  .ib.more-btn { display: inline-grid; margin-left: auto; }
+  .more-btn[aria-expanded="true"] { background: var(--raise-3); color: var(--ink); }
+  .controls { flex-wrap: nowrap; }
+  .more { display: none; }
+  body.more-on .more { display: flex; flex-wrap: wrap; gap: 8px; position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 9; padding: 10px; border-radius: 16px;
+    background: var(--glass); backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%); box-shadow: var(--shadow-float); animation: drop 180ms var(--ease-out); }
+  body.more-on .more .seg-ctl { flex-wrap: wrap; }
+  #demosBtn { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { body.more-on .more { animation: none; } }
+
 /* cartão do erro */
 .mcard { position: absolute; left: 12px; bottom: 92px; width: min(420px, calc(100% - 24px)); z-index: 6; padding: 16px; border-radius: 16px; display: none; }
 .mcard.on { display: block; animation: pop 200ms var(--ease-out); transform-origin: bottom left; }
@@ -258,6 +281,7 @@ body.card-on .radar { display: none; }
 .clock { margin-left: auto; font: 500 12px var(--mono); color: var(--ink-3); }
 .sep { width: 1px; height: 20px; background: var(--hair); margin: 0 4px; }
 
+.loading.off { display: none; }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); z-index: 50; color: var(--ink-2); font-size: 14px; }
 .loading .bx { text-align: center; } .loading .bar2 { width: 220px; height: 3px; background: var(--raise-2); border-radius: 2px; margin: 12px auto 0; overflow: hidden; }
 .loading .bar2 i { display: block; height: 100%; width: 40%; background: var(--accent); animation: ld 1.1s linear infinite; }
@@ -303,6 +327,7 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       </div>
       <div class="right-tools">
         <select class="pill glass press" id="povSel" aria-label="Jogador da câmera"></select>
+        <button class="pill glass press" id="demosBtn" type="button" aria-expanded="false" aria-controls="demos" title="Abrir outra demo da pasta demos" hidden><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.8 2h6.6a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="long">Demos</span></button>
         <button class="pill glass press icon" id="setBtn" type="button" aria-label="Configurações" aria-expanded="false" aria-controls="settings" title="Configurações"><svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 6.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.6 2.2h2.8l.4 2.1 1.5.9 2-.8 1.4 2.4-1.6 1.4v1.6l1.6 1.4-1.4 2.4-2-.8-1.5.9-.4 2.1H8.6l-.4-2.1-1.5-.9-2 .8-1.4-2.4 1.6-1.4V9.2L3.3 7.8l1.4-2.4 2 .8 1.5-.9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
         <button class="pill glass press" id="errBtn" aria-pressed="false" type="button"><span class="long">Meus erros</span><span class="short">Erros</span> <span class="count" id="errCount">0</span></button>
       </div>
@@ -350,8 +375,14 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       <label class="rng" for="fovIn"><span>Campo de visão</span><output id="fovOut">90°</output><input type="range" id="fovIn" min="70" max="110" step="1" value="90"></label>
       <div class="acts2">
         <button class="btn press" id="copyLink" type="button">Copiar link deste momento</button>
+        <button class="btn press" id="openDemos" type="button" hidden>Abrir outra demo…</button>
         <button class="btn press" id="helpBtn" type="button">Atalhos do teclado <kbd>?</kbd></button>
       </div>
+    </div>
+    <div class="sheet glass" id="demos" role="dialog" aria-label="Abrir outra demo">
+      <h2>Demos</h2>
+      <p class="sub">Arquivos da pasta <code>demos</code> do projeto. Abrir outra troca a partida aqui mesmo.</p>
+      <ul class="dlist" id="demoList"></ul>
     </div>
     <div class="modal" id="help" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
       <div class="box glass"><h2 id="helpTitle">Atalhos do teclado</h2><div class="keysgrid" id="helpGrid"></div>
@@ -407,13 +438,16 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       <button class="ib press" id="fwd5" title="Avançar 5 s (→)" aria-label="Avançar 5 segundos" type="button"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button class="ib press" id="nextRound" title="Próximo round ( ] )" aria-label="Próximo round" type="button"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M12.5 3v10M3.5 3.5L10 8l-6.5 4.5z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
       <span class="sep"></span>
+      <div class="more" id="more" role="group" aria-label="Mais controles">
       <div class="seg-ctl" role="group" aria-label="Velocidade" id="rates">
         <button type="button" data-rate="0.25">0,25×</button><button type="button" data-rate="0.5">0,5×</button><button type="button" data-rate="1" aria-pressed="true">1×</button><button type="button" data-rate="2">2×</button><button type="button" data-rate="4">4×</button>
       </div>
       <div class="seg-ctl" role="group" aria-label="Câmera" id="cams">
-        <button type="button" data-cam="pov" aria-pressed="true" title="Visão do jogador (C alterna)">Visão</button><button type="button" data-cam="third" title="3ª pessoa, atrás do ombro (C alterna)">3ª pessoa</button><button type="button" data-cam="duel" title="Duelo: você e o adversário de lado (C alterna)">Duelo</button><button type="button" data-cam="free" title="Órbita em volta do jogador (C alterna)">Órbita</button><button type="button" data-cam="fly" title="Voo livre: WASD, E/Q sobe/desce, arrastar olha (C alterna)">Voo</button><button type="button" data-cam="top" title="De cima, seguindo o jogador (C alterna)">Cima</button><button type="button" data-cam="map" title="Mapa inteiro de cima (C alterna)">Mapa</button>
+        <button type="button" data-cam="pov" aria-pressed="true" title="Visão do jogador (C alterna)">Visão</button><button type="button" data-cam="third" title="3ª pessoa, atrás do ombro (C alterna)">3ª pessoa</button><button type="button" data-cam="duel" title="Duelo: atrás de você, olhando para o adversário (C alterna)">Duelo</button><button type="button" data-cam="free" title="Órbita em volta do jogador (C alterna)">Órbita</button><button type="button" data-cam="fly" title="Voo livre: WASD, E/Q sobe/desce, arrastar olha (C alterna)">Voo</button><button type="button" data-cam="top" title="De cima, seguindo o jogador (C alterna)">Cima</button><button type="button" data-cam="map" title="Mapa inteiro de cima (C alterna)">Mapa</button>
       </div>
       <div class="seg-ctl"><button type="button" id="xray" aria-pressed="false" title="Ver jogadores através das paredes (X)">Raio-X</button><button type="button" id="nades" aria-pressed="true" title="Granadas, smokes e fogo (G)">Granadas</button></div>
+      </div>
+      <button class="ib press more-btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="more" aria-label="Mais controles: velocidade, câmera, raio-X e granadas"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.5" fill="currentColor"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/><circle cx="12.5" cy="8" r="1.5" fill="currentColor"/></svg></button>
       <span class="clock" id="tclock">0:00 / 0:00</span>
     </div>
   </div>

@@ -11,9 +11,11 @@ from __future__ import annotations
 import json
 import mimetypes
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlparse
 
 
@@ -76,15 +78,94 @@ def prepare(match, player_filter: str | None, map_file: Path | None,
     return files
 
 
-def serve(files: dict[str, bytes], port: int = 8765, open_browser: bool = True, query: str = "") -> None:
+def safe_demo_path(demos_dir: Path, name: str) -> Path | None:
+    """Só aceita um .dem que esteja direto dentro de `demos_dir` (nada de ../, caminho absoluto ou link para fora)."""
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        return None
+    base = Path(demos_dir).resolve()
+    p = (base / name).resolve()
+    if p.parent != base or p.suffix.lower() != ".dem" or not p.is_file():
+        return None
+    return p
+
+
+def list_demos(demos_dir: Path | None, current: str | None = None) -> list[dict]:
+    if not demos_dir or not Path(demos_dir).is_dir():
+        return []
+    out = []
+    for p in sorted(Path(demos_dir).glob("*.dem"), key=lambda q: q.stat().st_mtime, reverse=True):
+        st = p.stat()
+        out.append({"name": p.name, "mb": round(st.st_size / 1e6, 1),
+                    "date": time.strftime("%d/%m/%Y %H:%M", time.localtime(st.st_mtime)), "current": p.name == current})
+    return out
+
+
+def make_server(files: dict[str, bytes], port: int = 8765,
+                loader: Callable[[Path, Callable[[str], None]], dict] | None = None,
+                demos_dir: Path | None = None, current: str | None = None):
+    """Cria o servidor (sem rodar). `loader(demo, progresso)` prepara outra demo (CS-40) e devolve os arquivos novos;
+    sem `loader`, a troca de demo fica desligada. Devolve (servidor, porta)."""
+    state = {"files": files, "status": "ready", "step": "", "error": None, "demo": current}
+    lock = threading.Lock()
+
+    def open_demo(path: Path):
+        def progress(msg: str):
+            state["step"] = msg
+        try:
+            new = loader(path, progress)
+            with lock:
+                state.update(files=new, status="ready", step="", error=None, demo=path.name)
+        except Exception as e:  # noqa: BLE001 — o erro vai para o navegador
+            with lock:
+                state.update(status="error", step="", error=str(e) or e.__class__.__name__)
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):  # silencioso
             pass
+
+        def _json(self, obj, code=200):
+            body = json.dumps(obj, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            path = urlparse(self.path).path
+            # só a própria página pode pedir (outro site aberto no navegador não troca a demo)
+            origin = self.headers.get("Origin")
+            if origin and origin not in (f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"):
+                return self._json({"error": "origem não permitida"}, 403)
+            if path != "/api/open":
+                return self._json({"error": "rota desconhecida"}, 404)
+            if loader is None:
+                return self._json({"error": "trocar de demo não está disponível"}, 400)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                name = json.loads(self.rfile.read(min(n, 4096)) or b"{}").get("name", "")
+            except (ValueError, AttributeError):
+                return self._json({"error": "pedido inválido"}, 400)
+            demo = safe_demo_path(demos_dir, name) if demos_dir else None
+            if demo is None:
+                return self._json({"error": "demo não encontrada na pasta demos"}, 400)
+            with lock:
+                if state["status"] == "loading":
+                    return self._json({"error": "já estou abrindo outra demo"}, 409)
+                state.update(status="loading", step="Lendo a demo…", error=None)
+            threading.Thread(target=open_demo, args=(demo,), daemon=True).start()
+            return self._json({"ok": True})
 
         def do_GET(self):
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
                 return self._file(STATIC / "index.html")
+            if path == "/api/demos":
+                return self._json({"demos": list_demos(demos_dir, state["demo"]), "can_open": loader is not None})
+            if path == "/api/status":
+                return self._json({k: state[k] for k in ("status", "step", "error", "demo")})
+            files = state["files"]
             if path in files:
                 body = files[path]
                 if isinstance(body, Path):          # lido sob demanda (modelos da arma na mão)
@@ -125,6 +206,12 @@ def serve(files: dict[str, bytes], port: int = 8765, open_browser: bool = True, 
             continue
     if srv is None:
         raise OSError("Nenhuma porta livre entre %d e %d" % (port, port + 19))
+    return srv, port
+
+
+def serve(files: dict[str, bytes], port: int = 8765, open_browser: bool = True, query: str = "",
+          loader=None, demos_dir: Path | None = None, current: str | None = None) -> None:
+    srv, port = make_server(files, port, loader, demos_dir, current)
     url = f"http://127.0.0.1:{port}/{('?' + query) if query else ''}"
     print(f"Visualizador em {url}  (Ctrl+C para fechar)")
     if open_browser:

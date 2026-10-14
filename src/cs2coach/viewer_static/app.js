@@ -686,6 +686,57 @@ $('helpBtn').addEventListener('click', () => toggleHelp(true));
 $('helpClose').addEventListener('click', () => toggleHelp(false));
 $('help').addEventListener('click', e => { if (e.target === $('help')) toggleHelp(false); });
 
+// ------------------------------------------------------------------ abrir outra demo (CS-40)
+// O servidor prepara a demo em segundo plano (mesmo caminho do `cs2coach view`) e troca os arquivos; a página só
+// acompanha o /api/status e recarrega quando estiver pronta.
+function toggleDemos(v = !$('demos').classList.contains('on')) {
+  $('demos').classList.toggle('on', v); $('demosBtn').setAttribute('aria-expanded', v);
+  if (v) { toggleSettings(false); loadDemoList(); }
+}
+async function loadDemoList() {
+  const ul = $('demoList');
+  try {
+    const d = await (await fetch('/api/demos')).json();
+    ul.replaceChildren(...d.demos.map(x => {
+      const li = mk('li'), b = mk('button', 'drow press'); b.type = 'button';
+      b.append(mk('span', 'nm', x.name), mk('span', 'mt', `${x.mb.toLocaleString('pt-BR')} MB · ${x.date}`));
+      b.title = x.name;
+      if (x.current) { b.setAttribute('aria-current', 'true'); b.append(mk('span', 'cur', 'aberta')); }
+      else b.addEventListener('click', () => openDemo(x.name));
+      li.append(b); return li;
+    }));
+    if (!d.demos.length) ul.append(mk('li', 'empty', 'Nenhuma .dem na pasta demos.'));
+  } catch { ul.replaceChildren(mk('li', 'empty', 'Não consegui listar as demos.')); }
+}
+async function openDemo(name) {
+  toggleDemos(false); setPlaying(false);
+  const ld = $('loading'); ld.classList.remove('off'); setLoading(`Abrindo ${name}…`);
+  let r;
+  try { r = await fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); }
+  catch { ld.classList.add('off'); toast('Não consegui falar com o visualizador'); return; }
+  if (!r.ok) { ld.classList.add('off'); toast((await r.json().catch(() => ({}))).error || 'Não deu para abrir essa demo'); return; }
+  for (;;) {
+    await new Promise(res => setTimeout(res, 400));
+    let st; try { st = await (await fetch('/api/status')).json(); } catch { continue; }
+    if (st.status === 'ready') { location.href = '/'; return; }
+    if (st.status === 'error') { ld.classList.add('off'); toast(`Erro ao abrir: ${st.error}`); return; }
+    if (st.step) setLoading(`${name}: ${st.step}`);
+  }
+}
+$('demosBtn').addEventListener('click', e => { e.stopPropagation(); toggleDemos(); });
+$('openDemos').addEventListener('click', () => toggleDemos(true));
+addEventListener('pointerdown', e => { if ($('demos').classList.contains('on') && !e.target.closest('#demos, #demosBtn, #openDemos')) toggleDemos(false); });
+fetch('/api/demos').then(r => r.json()).then(d => {
+  const ok = d.can_open && d.demos.length > 1;
+  $('demosBtn').hidden = !ok; $('openDemos').hidden = !ok;
+}).catch(() => {});
+// menu "Mais" do celular: velocidade, câmeras, raio-X e granadas saem da barra
+function toggleMore(v = !document.body.classList.contains('more-on')) {
+  document.body.classList.toggle('more-on', v); $('moreBtn').setAttribute('aria-expanded', v);
+}
+$('moreBtn').addEventListener('click', e => { e.stopPropagation(); toggleMore(); });
+addEventListener('pointerdown', e => { if (document.body.classList.contains('more-on') && !e.target.closest('#more, #moreBtn')) toggleMore(false); });
+
 let toastTimer = 0;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); }
 /** Link para este tick/jogador/câmera (abre neste PC enquanto a mesma demo estiver aberta no visualizador). */
@@ -1092,6 +1143,8 @@ addEventListener('keydown', e => {
   else if (k === 'g' || k === 'G') setNades(!showNades);
   else if (k === 'Escape') {
     if ($('help').classList.contains('on')) toggleHelp(false);
+    else if ($('demos').classList.contains('on')) toggleDemos(false);
+    else if (document.body.classList.contains('more-on')) toggleMore(false);
     else if ($('settings').classList.contains('on')) toggleSettings(false);
     else if (pipOn) setPip(false);
     else { hideCard(); togglePanel(false); }
@@ -1485,6 +1538,6 @@ window.cs2coach = { seek, get tick() { return tick; }, get active() { return act
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
 setCam(cam, false);
-$('loading').remove();
+$('loading').classList.add('off');
 if (params.get('errors') === '1') togglePanel(true);
 requestAnimationFrame(loop);

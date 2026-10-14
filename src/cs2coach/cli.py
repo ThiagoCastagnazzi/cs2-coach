@@ -151,24 +151,40 @@ def cmd_map(args: argparse.Namespace) -> None:
                 console.print(f"[green]Pronto (texturas):[/] {tex.resolve()}")
 
 
-def cmd_view(args: argparse.Namespace) -> None:
-    from .viewer import prepare, serve
-    demo = _resolve_demos(args.demos)[0]
-    with console.status(f"Lendo {demo.name}..."):
-        match = load_demo(demo)
+def _prepare_view(demo: Path, args, progress=lambda m: None) -> dict:
+    """Lê a demo e monta os arquivos do visualizador (mapa, agentes, arma na mão). Usado na abertura e quando o
+    navegador pede outra demo (CS-40)."""
+    from .viewer import prepare
+    progress("Lendo a demo…")
+    match = load_demo(demo)
+    progress("Preparando o mapa…")
     map_file = None if args.no_map else _get_map(match.map_name, args)
     tex_file = None if args.no_map or args.no_textures else MAPS_DIR / f"{match.map_name}.cs2tex"
     if tex_file and not tex_file.exists():
         tex_file = None   # não gera sozinho (é pesado): `cs2coach map --textures <mapa>`
+    progress("Preparando os jogadores…")
     agents = None if args.no_agents else _get_agents(args)
     viewmodels = None if (args.no_agents or args.no_viewmodel or not agents) else _get_viewmodels(match, args)
-    with console.status("Preparando o visualizador..."):
+    progress("Montando a partida…")
+    return prepare(match, _default_player(args), map_file, tex_file, agents, viewmodels)
+
+
+def cmd_view(args: argparse.Namespace) -> None:
+    from .viewer import serve
+    demo = _resolve_demos(args.demos)[0]
+    with console.status(f"Preparando {demo.name}..."):
         try:
-            files = prepare(match, _default_player(args), map_file, tex_file, agents, viewmodels)
+            files = _prepare_view(demo, args)
         except ValueError as e:
             console.print(f"[red]{e}[/]")
             sys.exit(1)
-    serve(files, port=args.port, open_browser=not args.no_open, query=("errors=1" if args.errors else ""))
+
+    def loader(path: Path, progress) -> dict:
+        console.print(f"[dim]Abrindo {path.name} pelo navegador…[/]")
+        return _prepare_view(path, args, progress)
+
+    serve(files, port=args.port, open_browser=not args.no_open, query=("errors=1" if args.errors else ""),
+          loader=loader, demos_dir=DEMOS_DIR, current=demo.name if demo.parent.resolve() == DEMOS_DIR.resolve() else None)
 
 
 def build_parser() -> argparse.ArgumentParser:
