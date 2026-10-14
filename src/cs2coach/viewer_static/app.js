@@ -445,7 +445,7 @@ const tracers = new THREE.Mesh(trGeo, new THREE.ShaderMaterial({
 }));
 tracers.renderOrder = 5; tracers.frustumCulled = false; scene.add(tracers);
 // onde o tiro pegou (CS-61): ponto na parede, "X" no corpo, "X" com anel na cabeça; tamanho fixo na tela
-const MAX_IMP = 256, IMP_WALL = 128, IMP_HIT = 96;      // vida em ticks: parede 2 s, acerto 1,5 s
+const MAX_IMP = 384, IMP_WALL = 128, IMP_HIT = 96, IMP_MINE = 256;   // vida em ticks: parede 2 s, acerto 1,5 s, seu tiro na parede 4 s
 const impGeo = new THREE.BufferGeometry();
 const impP = new THREE.BufferAttribute(new Float32Array(MAX_IMP * 3), 3), impC = new THREE.BufferAttribute(new Float32Array(MAX_IMP * 4), 4);
 const impK = new THREE.BufferAttribute(new Float32Array(MAX_IMP * 2), 2);   // tipo (1 parede, 2 corpo, 3 cabeça), tamanho px
@@ -465,7 +465,7 @@ const impacts = new THREE.Points(impGeo, new THREE.ShaderMaterial({
     varying vec4 vColor; varying float vKind;
     void main() {
       vec2 p = gl_PointCoord * 2.0 - 1.0; float r = length(p), a = 0.0; vec3 col = vColor.rgb;
-      if (vKind < 1.5) {                                   // parede: ponto claro com contorno escuro
+      if (vKind < 1.5 || vKind > 3.5) {                    // parede: ponto (claro; vermelho = seu tiro) com contorno escuro
         a = 1.0 - smoothstep(0.62, 0.8, r);
         col = mix(vec3(0.05), col, 1.0 - smoothstep(0.36, 0.5, r));
       } else {                                             // acerto: X (e anel na cabeça), com contorno escuro
@@ -1919,11 +1919,14 @@ function upperBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m
 // traçantes (TR_LIFE ticks) e marcas de impacto (até 2 s) dos tiros até o tick atual; o jogador da câmera em amarelo,
 // os outros na cor do time (CS-61)
 const TR_COL = { pov: [1, 0.86, 0.32], t: [1, 0.78, 0.5], ct: [0.62, 0.8, 1] };
-const IMP_COL = { 1: [0.96, 0.94, 0.86], 2: [1, 0.42, 0.24], 3: [1, 0.16, 0.16] };
+// 4 = tiro do jogador da câmera que parou no mapa (CS-63): bolinha vermelha por 4 s; no jogador continua o X
+const IMP_COL = { 1: [0.96, 0.94, 0.86], 2: [1, 0.42, 0.24], 3: [1, 0.16, 0.16], 4: [1, 0.12, 0.12] };
+const IMP_LIFE = { 1: IMP_WALL, 2: IMP_HIT, 3: IMP_HIT, 4: IMP_MINE }, IMP_SIZE = { 1: 11, 2: 18, 3: 22, 4: 12 };
 function paintShots() {
   let n = 0, m = 0;
-  for (let i = upperBound(shotTicks, tick) - 1; i >= 0 && shotTicks[i] > tick - IMP_WALL; i--) {
-    const age = tick - shotTicks[i];
+  for (let i = upperBound(shotTicks, tick) - 1; i >= 0 && shotTicks[i] > tick - IMP_MINE; i--) {
+    const age = tick - shotTicks[i], mine = meta.shots[i][1] === pov;
+    if (age >= IMP_WALL && !mine) continue;
     if (age < TR_LIFE && n < MAX_TR) {
       const g = shotGeom(i);
       if (g) {
@@ -1933,11 +1936,12 @@ function paintShots() {
     }
     if (m < MAX_IMP) {
       const g = trLen.get(i) || (age < TR_LIFE ? null : shotGeom(i));
-      if (g && g.kind && age < (g.kind === 1 ? IMP_WALL : IMP_HIT)) {
-        const life = g.kind === 1 ? IMP_WALL : IMP_HIT, fade = Math.min(1, (life - age) / 32);
-        const pop = g.kind > 1 && age < 8 ? 1.5 - age / 16 : 1;      // acerto aparece maior e encolhe (~120 ms)
-        impP.array.set(g.p, m * 3); impC.array.set([...IMP_COL[g.kind], fade], m * 4);
-        impK.array.set([g.kind, (g.kind === 1 ? 11 : g.kind === 3 ? 22 : 18) * pop], m * 2); m++;
+      const k = g && g.kind === 1 && mine ? 4 : g ? g.kind : 0;
+      if (k && age < IMP_LIFE[k]) {
+        const fade = Math.min(1, (IMP_LIFE[k] - age) / 32);
+        const pop = (k === 2 || k === 3) && age < 8 ? 1.5 - age / 16 : 1;      // acerto aparece maior e encolhe (~120 ms)
+        impP.array.set(g.p, m * 3); impC.array.set([...IMP_COL[k], fade], m * 4);
+        impK.array.set([k, IMP_SIZE[k] * pop], m * 2); m++;
       }
     }
   }
