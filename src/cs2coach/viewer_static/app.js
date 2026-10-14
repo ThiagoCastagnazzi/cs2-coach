@@ -404,7 +404,8 @@ const MAX_TR = 24;
 const trGeo = new THREE.BufferGeometry();
 trGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_TR * 6), 3));
 trGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_TR * 6), 3));
-const tracers = new THREE.LineSegments(trGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false }));
+// com profundidade (CS-60): parede na frente esconde o traçante; ele termina na parede ou em quem levou o tiro
+const tracers = new THREE.LineSegments(trGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 }));
 tracers.renderOrder = 5;
 tracers.frustumCulled = false; scene.add(tracers);
 meta.shots.sort((a, b) => a[0] - b[0]);
@@ -1000,16 +1001,36 @@ function stepFly(dt) {
 // 3ª pessoa: atrás do ombro direito, seguindo a mira; o raio olho→câmera para antes da parede (BVH do mapa).
 let bvhReady = false;
 const rc = new THREE.Raycaster(); rc.firstHitOnly = true;
-function ensureBVH() {
+function ensureBVH(quiet = false) {
   if (bvhReady || !mapMesh) return;
   bvhReady = true;
-  toast('Preparando a câmera de 3ª pessoa…');
+  if (!quiet) toast('Preparando a câmera de 3ª pessoa…');
   setTimeout(() => {
     const t0 = performance.now();
     mapMesh.geometry.boundsTree = new MeshBVH(mapMesh.geometry, { indirect: true });   // indirect: não reordena o índice (grupos de material)
     mapMesh.raycast = acceleratedRaycast;
     console.info(`BVH do mapa: ${Math.round(performance.now() - t0)} ms`);
   }, 30);
+}
+// comprimento do traçante de cada tiro (CS-60), guardado por índice em meta.shots: até o peito da vítima (projeção no
+// raio; no tick anterior, porque no tiro que mata ela já aparece morta) ou até a primeira parede; sem mapa, 3000 u
+const TR_MAX = 30, trLen = new Map(), _trS = {}, _trV = new THREE.Vector3();
+function tracerLen(i, e, d) {
+  const got = trLen.get(i); if (got !== undefined) return got;
+  const [st, , victim] = meta.shots[i];
+  let len = TR_MAX;
+  const sv = victim >= 0 ? stateAt(victim, st - 1, _trS) : null;
+  if (sv && sv.present) {
+    eyeOf(sv, _trV); _trV.y -= 0.18;
+    const t = _trV.sub(e).dot(d); if (t > 0) len = Math.min(len, t);
+  } else if (mapMesh) {
+    if (!mapMesh.geometry.boundsTree) return len;       // BVH ainda sendo montada: tenta de novo no próximo quadro
+    rc.set(e, d); rc.far = len;
+    const hit = rc.intersectObject(mapMesh, false)[0];
+    if (hit) len = hit.distance;
+  }
+  trLen.set(i, len);
+  return len;
 }
 const TP_BACK = 1.5, TP_RIGHT = 0.32, TP_UP = 0.18;
 const _tpE = new THREE.Vector3(), _tpD = new THREE.Vector3(), _tpR = new THREE.Vector3(), _tpW = new THREE.Vector3();
@@ -1787,7 +1808,8 @@ function update() {
         const e = eyeOf(s, v1).add(new THREE.Vector3(0, -0.06, 0)), d = dirOf(s, v2);
         const age = (tick - st) / 6, k = 1 - age;
         const c = meta.focus.includes(sp) ? [1, 0.85 * k + 0.1, 0.3 * k] : [k, k, k * 0.9];
-        pa.set([e.x, e.y, e.z, e.x + d.x * 30, e.y + d.y * 30, e.z + d.z * 30], n * 6);
+        const L = tracerLen(i, e, d);
+        pa.set([e.x, e.y, e.z, e.x + d.x * L, e.y + d.y * L, e.z + d.z * L], n * 6);
         ca.set([...c, ...c], n * 6); n++;
       }
     }
@@ -1868,10 +1890,11 @@ function loop(now) {
 
 // gancho para testes automáticos e para depurar no console
 window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, get mistakes() { return mine; },
-  grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
+  grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; }, tracerLens: () => [...trLen.entries()] };
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
 refreshPlayer(); playerReady = true;
+ensureBVH(true);                                         // traçantes param na parede (CS-60); a 3ª pessoa usa a mesma
 setCam(cam, false);
 $('loading').classList.add('off');
 if (params.get('errors') === '1') togglePanel(true);
