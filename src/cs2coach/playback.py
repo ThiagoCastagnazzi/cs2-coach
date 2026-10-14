@@ -31,6 +31,31 @@ SEVERITY = {"PARADO": "good", "COUNTER_STRAFE": "good", "PAROU_DEVAGAR": "warnin
             "ATIROU_CEDO": "critical", "EM_MOVIMENTO": "critical", "NO_AR": "critical"}
 
 
+OPP_MAX_ANGLE = 45.0   # graus: inimigo mais longe que isso da mira não conta como "o adversário" do tiro
+
+
+def pick_opponent(shooter: dict, enemies: list[dict], victim: str | None = None) -> str | None:
+    """Adversário de um tiro (CS-37): a vítima do dano, se houve; senão o inimigo vivo mais perto da linha de mira
+    (ângulo entre a mira e a cabeça, ≤ OPP_MAX_ANGLE). `shooter` = {X, Y, Z, pitch, yaw, duck}; `enemies` = mesma coisa
+    + `player`. Pitch do CS: positivo = olhando para baixo."""
+    if victim:
+        return victim
+    yaw, pitch = np.radians(shooter["yaw"]), np.radians(shooter["pitch"])
+    aim = np.array([np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), -np.sin(pitch)])
+    eye = np.array([shooter["X"], shooter["Y"], shooter["Z"] + 64 - 18 * shooter.get("duck", 0.0)])
+    best, best_ang = None, OPP_MAX_ANGLE
+    for e in enemies:
+        head = np.array([e["X"], e["Y"], e["Z"] + 64 - 18 * e.get("duck", 0.0)])
+        v = head - eye
+        n = np.linalg.norm(v)
+        if n < 1e-3:
+            continue
+        ang = float(np.degrees(np.arccos(np.clip(np.dot(aim, v / n), -1.0, 1.0))))
+        if ang < best_ang:
+            best, best_ang = e["player"], ang
+    return best
+
+
 def _i16(a, scale=1.0):
     a = np.round(np.asarray(a, dtype=np.float64) * scale)
     return np.where(np.isfinite(a), np.clip(a, -32767, 32767), MISSING).astype(np.int16)
@@ -108,6 +133,31 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
         ok = (idx >= 0) & (idx < len(arr))
         return np.where(ok, arr[np.clip(idx, 0, len(arr) - 1)], 0).tolist()
 
+    # adversário de cada erro (CS-37): vítima do dano no mesmo tick ou o inimigo vivo mais perto da mira.
+    # "Vivo" vem do tick anterior: num tiro que mata, a vítima já aparece morta no próprio tick.
+    hurt_victim = {}
+    for h in match.hurts.itertuples(index=False):
+        hurt_victim.setdefault((h.attacker, int(h.tick)), h.victim)
+    need = set(first["tick"].astype(int)) | set(first["tick"].astype(int) - 1)
+    snap = {t: g for t, g in tk[tk["tick"].isin(need)].groupby("tick")}
+
+    def opponent(r):
+        t = int(r.tick)
+        now, before = snap.get(t), snap.get(t - 1)
+        if now is None or before is None:
+            return -1
+        me = now[now["player"] == r.player]
+        if me.empty:
+            return -1
+        me = me.iloc[0]
+        alive_before = set(before.loc[before["alive"].astype(bool), "player"])
+        foes = now[(now["team"] != me["team"]) & now["player"].isin(alive_before)]
+        enemies = [{"player": e.player, "X": e.X, "Y": e.Y, "Z": e.Z, "duck": float(getattr(e, "duck", 0.0) or 0.0)}
+                   for e in foes.itertuples(index=False)]
+        shooter = {"X": me["X"], "Y": me["Y"], "Z": me["Z"], "pitch": me["pitch"], "yaw": me["yaw"],
+                   "duck": float(me["duck"]) if "duck" in me else 0.0}
+        return pid(pick_opponent(shooter, enemies, hurt_victim.get((r.player, t)))) if enemies or (r.player, t) in hurt_victim else -1
+
     mistakes = []
     for r in first.itertuples(index=False):
         mistakes.append({
@@ -120,6 +170,7 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
             "wait_ms": None if pd.isna(r.wait_ticks) else round(r.wait_ticks * MS_PER_TICK),
             "worst": int(r.tick) in set(worst.get(r.player, [])),
             "keys": keys_before(r.player, int(r.tick)),
+            "opp": opponent(r),
         })
 
     grenades, effects = grenade_events(match, t0, pidx)

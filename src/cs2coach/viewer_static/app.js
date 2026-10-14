@@ -532,7 +532,7 @@ function updateNades(t) {
 const focusIdx = meta.focus.length ? meta.focus[0] : 0;
 let lastAnimTick = 0, vmOn = false;
 let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
-const CAMS = ['pov', 'third', 'free', 'fly', 'top', 'map'];
+const CAMS = ['pov', 'third', 'duel', 'free', 'fly', 'top', 'map'];
 let activeMistake = null, mistakeReached = false;
 const mistakes = meta.mistakes;
 const rounds = meta.rounds;
@@ -676,7 +676,7 @@ const SHORTCUTS = [
   ['1 – 5', 'Ver por um TR'], ['6 – 0', 'Ver por um CT'], ['Q / R', 'Jogador vivo anterior / próximo'],
   ['C', 'Trocar a câmera (Shift+C: volta)'], ['W A S D', 'Voo: andar (arrastar = olhar)'], ['E / Q', 'Voo: subir / descer'],
   ['Shift', 'Voo: mais rápido (roda: velocidade)'], ['L', 'Mostrar / esconder a lista de jogadores'],
-  ['X', 'Raio-X'], ['G', 'Granadas'], ['?', 'Esta ajuda'], ['Esc', 'Fechar painel, cartão ou ajuda'],
+  ['V', 'Visão do adversário (janela no canto)'], ['X', 'Raio-X'], ['G', 'Granadas'], ['?', 'Esta ajuda'], ['Esc', 'Fechar painel, cartão ou ajuda'],
 ];
 $('helpGrid').replaceChildren(...SHORTCUTS.map(([k, d]) => { const r = mk('div'); r.append(mk('span', null, d), mk('kbd', null, k)); return r; }));
 function toggleHelp(v = !$('help').classList.contains('on')) { $('help').classList.toggle('on', v); if (v) { toggleSettings(false); $('helpClose').focus(); } }
@@ -764,7 +764,7 @@ function setCam(c, animate = true) {
   const prev = cam;
   cam = c; document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === c));
   document.body.classList.toggle('pov', c === 'pov');
-  document.body.classList.toggle('tp', c === 'third');
+  document.body.classList.toggle('tp', c === 'third' || c === 'duel');   // HUD e medidor também fora do olho
   controls.enabled = c === 'free' || c === 'map';
   // mapa inteiro: arrastar move (não gira), roda dá zoom
   controls.enableRotate = c !== 'map';
@@ -774,7 +774,7 @@ function setCam(c, animate = true) {
   if (c === 'free' || c === 'top') frameCamera(animate);
   else if (c === 'map') frameMap(animate);
   else if (c === 'fly') startFly(prev);
-  else if (c === 'third') ensureBVH();
+  else if (c === 'third' || c === 'duel') ensureBVH();
 }
 document.querySelectorAll('#cams button').forEach(b => b.addEventListener('click', () => setCam(b.dataset.cam)));
 $('xray').addEventListener('click', () => setXray(!xray));
@@ -1017,7 +1017,9 @@ function nextMistake(dir = 1, via = 'pointer') {
 }
 $('mcNext').addEventListener('click', () => nextMistake(1));
 $('mcAgain').addEventListener('click', () => activeMistake && playMistake(activeMistake));
-$('mcOutside').addEventListener('click', () => { hideCard(); setCam('free'); });
+$('mcOutside').addEventListener('click', () => { hideCard(); setCam('duel'); });
+$('mcPip').addEventListener('click', () => setPip(!pipOn));
+$('pipClose').addEventListener('click', () => setPip(false));
 $('mcClose').addEventListener('click', () => { hideCard(); setRate(1); setPlaying(true); activeMistake = null; });
 
 // ------------------------------------------------------------------ teclado (nunca anima)
@@ -1038,14 +1040,82 @@ addEventListener('keydown', e => {
   else if (k === 'c' || k === 'C') setCam(CAMS[(CAMS.indexOf(cam) + (e.shiftKey ? CAMS.length - 1 : 1)) % CAMS.length], false);
   else if (k === 'l' || k === 'L') setSetting('roster', !rosterOn);   // Tab fica para navegar com o teclado
   else if (k === '?') toggleHelp();
+  else if (k === 'v' || k === 'V') setPip(!pipOn);
   else if (k === 'x' || k === 'X') setXray(!xray);
   else if (k === 'g' || k === 'G') setNades(!showNades);
   else if (k === 'Escape') {
     if ($('help').classList.contains('on')) toggleHelp(false);
     else if ($('settings').classList.contains('on')) toggleSettings(false);
+    else if (pipOn) setPip(false);
     else { hideCard(); togglePanel(false); }
   }
 });
+
+// ------------------------------------------------------------------ duelo e visão do adversário (CS-37)
+// Adversário: no erro aberto, o `opp` dele (vítima do dano ou inimigo mais perto da mira, calculado no Python);
+// fora disso, o inimigo vivo mais perto da mira do jogador da câmera (≤ 60°), revisto a cada 0,5 s para não piscar.
+let oppCache = { i: -1, at: -1e9 };
+const isAliveIdx = i => i >= 0 && players[i].s.present && players[i].s.alive;
+function currentOpponent(ps) {
+  if (activeMistake && activeMistake.p === pov && activeMistake.opp >= 0 && tick <= activeMistake.t + 64) return activeMistake.opp;
+  if (isAliveIdx(oppCache.i) && players[oppCache.i].s.ct !== ps.ct && Math.abs(tick - oppCache.at) < 32) return oppCache.i;
+  const eye = eyeOf(ps, new THREE.Vector3()), aim = dirOf(ps, new THREE.Vector3()), v = new THREE.Vector3();
+  let best = -1, bestCos = Math.cos(60 * Math.PI / 180), near = -1, nd = Infinity;
+  for (const pl of players) {
+    const s = pl.s; if (pl.i === pov || !s.present || !s.alive || s.ct === ps.ct) continue;
+    eyeOf(s, v).sub(eye); const d = v.length(); if (d < 1e-3) continue;
+    const c = v.dot(aim) / d;
+    if (c > bestCos) { bestCos = c; best = pl.i; }
+    if (d < nd) { nd = d; near = pl.i; }
+  }
+  oppCache = { i: best >= 0 ? best : near, at: tick };
+  return oppCache.i;
+}
+// Câmera de duelo: atrás e acima do jogador, apontada para entre ele e o adversário — os dois no mesmo quadro,
+// você em primeiro plano. (De lado não funciona em duelo longo: para caber os dois a câmera ia parar dentro de parede.)
+const _dA = new THREE.Vector3(), _dB = new THREE.Vector3(), _dT = new THREE.Vector3(), _dW = new THREE.Vector3();
+function freeDist(from, dir, max) {
+  if (!mapMesh || !mapMesh.geometry.boundsTree) return max;
+  rc.set(from, dir); rc.far = max;
+  const h = rc.intersectObject(mapMesh, false)[0];
+  return h ? h.distance : max;
+}
+function placeDuel(ps) {
+  const o = currentOpponent(ps);
+  if (o < 0) { placeThird(ps); return; }
+  eyeOf(ps, _dA); eyeOf(players[o].s, _dB);
+  const ab = v1.copy(_dB).sub(_dA); ab.y = 0;
+  const len = ab.length(); if (len < 1e-3) { placeThird(ps); return; }
+  ab.divideScalar(len);
+  const side = v2.set(-ab.z, 0, ab.x);                           // à direita do jogador, olhando para o adversário
+  const back = Math.min(3.2, 1.4 + len * 0.08), up = Math.min(2.2, 0.9 + len * 0.05);
+  const dir = _dW.copy(ab).multiplyScalar(-back).addScaledVector(side, 0.45); dir.y = up;
+  const want = dir.length(); dir.divideScalar(want);
+  camera.position.copy(_dA).addScaledVector(dir, Math.max(0.3, freeDist(_dA, dir, want) - 0.15));
+  camera.lookAt(_dT.copy(_dA).lerp(_dB, 0.55));
+}
+// Visão do adversário: segunda câmera desenhada num canto (viewport/scissor no mesmo renderer).
+const pipCam = new THREE.PerspectiveCamera(74, 16 / 9, 0.02, 600);
+let pipOn = false, pipIdx = -1;
+function setPip(v) {
+  pipOn = v; $('pip').classList.toggle('on', v); $('mcPip').setAttribute('aria-pressed', v);
+}
+function pipRect() {
+  const r = $('pip').getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  return { x: r.left - sr.left, y: sr.bottom - r.bottom, w: r.width, h: r.height };
+}
+function renderPip() {
+  if (!pipOn || pipIdx < 0) return;
+  const s = players[pipIdx].s; if (!s.present) return;
+  const { x, y, w, h } = pipRect(); if (w < 10 || h < 10) return;
+  eyeOf(s, pipCam.position); pipCam.lookAt(v1.copy(pipCam.position).add(dirOf(s, v2)));
+  pipCam.fov = camera.fov; pipCam.aspect = w / h; pipCam.updateProjectionMatrix();
+  const g = players[pipIdx].grp, was = g.visible; g.visible = false;     // não ver o próprio corpo por dentro
+  renderer.setScissorTest(true); renderer.setScissor(x, y, w, h); renderer.setViewport(x, y, w, h);
+  renderer.render(scene, pipCam);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, stage.clientWidth, stage.clientHeight);
+  g.visible = was;
+}
 
 // ------------------------------------------------------------------ seguir ao morrer (CS-35)
 // Só tocando para frente e fora do "Meus erros". A troca vem 1,5 s depois da morte (dá para ver a morte);
@@ -1161,9 +1231,16 @@ function update() {
     camera.lookAt(v1.copy(camera.position).add(dirOf(ps, v2)));
   } else if (cam === 'third' && ps.present) {
     placeThird(ps);
+  } else if (cam === 'duel' && ps.present) {
+    placeDuel(ps);
   } else if (cam === 'top' && ps.present && !fly) {
     const p = toV(ps.x, ps.y, ps.z, v1);
     controls.target.copy(p); camera.position.set(p.x, p.y + 22, p.z + 0.01);
+  }
+  // visão do adversário (CS-37)
+  if (pipOn) {
+    const o = ps.present ? currentOpponent(ps) : -1;
+    if (o !== pipIdx) { pipIdx = o; $('pipName').textContent = o >= 0 ? `Visão de ${meta.players[o].name}` : 'Sem adversário à vista'; }
   }
   // arma na mão (só na visão do jogador, vivo)
   vmOn = !!VM && cam === 'pov' && ps.present && ps.alive;
@@ -1265,11 +1342,12 @@ function loop(now) {
   if (vmOn && vm) {                                   // arma na mão por cima, com o próprio z-buffer
     renderer.autoClear = false; renderer.clearDepth(); renderer.render(vmScene, vmCam); renderer.autoClear = true;
   }
+  renderPip();
 }
 
 // gancho para testes automáticos e para depurar no console
 window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine,
-  grenades: nades, effects, setNades, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
+  grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
 setCam(cam, false);

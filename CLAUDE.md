@@ -113,6 +113,10 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   **Órbita** (gira em volta do jogador), **Voo** (noclip: W A S D anda para onde olha, E/Q sobe/desce, Shift mais rápido,
   arrastar olha, roda do mouse muda a velocidade), **Cima** (seguindo o jogador) e **Mapa** (o mapa inteiro de cima;
   arrastar move, roda dá zoom). `C` alterna; `?cam=third|free|fly|top|map` abre direto.
+- **Duelo e visão do inimigo (CS-37):** a câmera **Duelo** fica atrás e acima de você, olhando para o adversário: os
+  dois no mesmo quadro. No cartão do erro, **"Ver de fora"** abre ela e **"Visão do inimigo"** (ou `V`) abre uma janela
+  no canto com o que o adversário via naquele momento (Esc fecha). Adversário = quem você acertou ou, se errou, o
+  inimigo vivo mais perto da sua mira (até 45°).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -593,6 +597,15 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   funciona pausado. *Mapa*: caixa das posições vivas (amostra a cada 8 frames), altura para caber no FOV, OrbitControls
   com rotação desligada e o botão esquerdo/um dedo fazendo pan. *Cima* e *Mapa* ficam com o norte do CS (+Y) para cima.
   WASD/E/Q/Shift só valem no Voo (E e Q voltam a ser "próximo erro" e "jogador anterior" fora dele).
+- **Duelo / visão do adversário (CS-37):** `meta.mistakes[].opp` = índice do adversário (−1 se não há): a vítima do
+  `player_hurt` do mesmo tick, senão `playback.pick_opponent` = inimigo vivo no tick anterior com o menor ângulo entre a
+  mira (yaw/pitch) e a cabeça (Z + 64 − 18·duck), até 45° (`OPP_MAX_ANGLE`). Mirage, jogador "123": 51 de 54 primeiros
+  tiros com adversário. Fora de um erro, o navegador escolhe o inimigo vivo mais perto da mira (≤ 60°, senão o mais
+  perto) e só revê a escolha a cada 32 ticks. Câmera de duelo: atrás (1,4 + 0,08·distância, até 3,2) e acima
+  (0,9 + 0,05·distância, até 2,2) do jogador, 0,45 para o lado, olhando 55% do caminho até o adversário; o mesmo raio
+  da 3ª pessoa evita parede. (A versão "de lado" foi descartada: em duelo longo a câmera precisava ficar dentro de
+  parede para caber os dois.) Visão do adversário: `pipCam` renderizada com `setViewport`/`setScissor` no retângulo do
+  `#pip` (a moldura HTML fica por cima), escondendo o corpo dele; custa um segundo render por frame só com a janela aberta.
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
   `setCam`, `slots`, `settings`, `setSetting`, `momentUrl`, `screenOf` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
