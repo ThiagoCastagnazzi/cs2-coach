@@ -184,7 +184,10 @@ Convenções (fluxo completo em **`CONTRIBUTING.md`** — siga sempre):
 - O PR usa o template `docs/pull_request_template.md` e precisa contar **tudo** o que foi feito.
 - Antes de começar algo, procure a task no Linear (ou crie uma) e mova para **In Progress**; PR aberto → **In Review**; merge → **Done**.
 - Branch com o nome sugerido pelo Linear (`gitBranchName`, ex.: `thiagocastagnazzi/cs-5-...`) e o ID (`CS-5`) na mensagem do commit.
-- Cada task diz **o que**, **como** e **pronto quando**. Mantenha esse formato ao criar novas.
+- Cada task diz **o que**, **como**, **arquivos** e **pronto quando**. Mantenha esse formato ao criar novas.
+- **Arquivos** = o que a task cria, altera e só lê. Duas tasks podem rodar ao mesmo tempo se as listas de
+  "Altera" não se cruzarem (o `CLAUDE.md` não conta: cada task mexe na própria seção). Achou outro arquivo
+  no meio do trabalho? Atualize a lista na task.
 - Dependências usam "blocked by" do Linear (ex.: spray CS-18 depende da tabela de recoil CS-6).
 - Labels: `Feature`, `Improvement`, `Bug` e **`Precisa do CS2`**.
 - **`Precisa do CS2`** = a task usa arquivos do jogo (`game/csgo`: extrair mapas, ler cfg) ou os mapas
