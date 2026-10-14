@@ -9,3 +9,4 @@ reports/*
 maps/*.cs2map
 tools/
 jogador.txt
+.pr/
