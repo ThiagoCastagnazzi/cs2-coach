@@ -149,7 +149,7 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   vermelho = HE, laranja = molotov/incendiária), a smoke vira uma nuvem cinza (~144 u de raio) pelo tempo
   real dela, o molotov um disco laranja no chão, e flash/HE um estouro curto. O botão "Granadas" (ou `G`) esconde tudo.
 - **Meus erros:** a lista (Para rever / Imprecisos / Todos) e os pontos vermelhos na linha do tempo.
-  Clicar num erro volta 2,5 s, mostra na **visão do jogador** em 0,5× (0,25× perto do tiro), **pausa no
+  Clicar num erro volta 2,5 s, mostra (na câmera em que você estiver, CS-55) em 0,5× (0,25× perto do tiro), **pausa no
   tick do tiro** e abre um cartão com o que aconteceu, a velocidade × limite e um mini-gráfico.
   "Ver de fora" troca para a câmera livre para ver a cena de cima/atrás.
 - **Erros e duelos de quem você está vendo (CS-54):** o painel ("Meus erros"/"Meus duelos" no ★ do `jogador.txt`;
@@ -160,7 +160,8 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
 - **Meus duelos (CS-51):** botão ao lado de "Meus erros" (no celular, o seletor Erros | Duelos dentro do painel).
   Resumo (duelos, % vencidos, % em que viu primeiro, % vencidos vendo primeiro × a partida) e a lista (round,
   adversário, quem viu primeiro, distância, venceu/perdeu). Clicar volta 1 s antes de os dois se verem, na **Visão**
-  do jogador (CS-53: a câmera só muda pelos botões de baixo; a Duelo, se escolhida, fica com esse adversário). Na linha do tempo, uma faixa por duelo (verde = venceu, vermelho = perdeu, cinza = sem
+  do jogador — ou na câmera em que você já estiver (CS-55): rever um erro ou duelo nunca troca a câmera; ela só muda pelos
+  botões de baixo (e "Ver de fora"), e a Duelo fica com o adversário do erro/duelo. Na linha do tempo, uma faixa por duelo (verde = venceu, vermelho = perdeu, cinza = sem
   abate). Os duelos são calculados ao abrir (~15 s a mais) quando o mapa do CS2 existe; sem o mapa, o botão some.
 - **Duelo no cartão e na câmera Duelo (CS-45):** quando o erro cai num duelo (`mistakes[].duel` = índice em
   `meta.duels`), o cartão ganha a frase "Ele te viu N ms antes… Você reagiu em X ms e ficou exposto Y ms… Sua mira

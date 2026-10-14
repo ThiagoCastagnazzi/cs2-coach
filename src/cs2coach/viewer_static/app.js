@@ -1055,8 +1055,7 @@ const PRE = 160;                    // começa 2,5 s antes do tiro
 function playMistake(m, { via = 'pointer' } = {}) {
   activeMistake = m; activeDuel = null; mistakeReached = false; hideCard();
   if (innerWidth < 760) togglePanel(false);            // no celular o painel cobriria o replay
-  setPov(m.p);
-  setCam('pov', false);
+  setPov(m.p);                                          // mantém a câmera em que você está (CS-55)
   seek(m.t - PRE); setRate(0.5); setPlaying(true);
   if (panelOpen('errors')) renderList();
   roundBtns.forEach((b, k) => b.setAttribute('aria-current', rounds[k].n === m.round));
@@ -1099,12 +1098,12 @@ function renderDuels() {
   }));
   if (!myDuels.length) list.append(mk('li', 'empty', 'Nenhum duelo com o inimigo à vista.'));
 }
-// volta 1 s antes de os dois se verem, na Visão do jogador analisado (CS-53: a câmera só muda pelos botões de baixo;
-// a Duelo continua com esse adversário se você escolher), e toca em velocidade normal
+// volta 1 s antes de os dois se verem, na câmera em que você já está (CS-55: a câmera só muda pelos botões de baixo;
+// a Duelo fica com esse adversário), e toca em velocidade normal
 function playDuel(d) {
   clearMistake(); activeDuel = d;
   if (innerWidth < 760) togglePanel(false);
-  setPov(duelOwner(d)); setCam('pov', false);
+  setPov(duelOwner(d));
   seek(d.t0 - 64); setRate(1); setPlaying(true);
   if (panelOpen('duels')) renderDuels();
 }
