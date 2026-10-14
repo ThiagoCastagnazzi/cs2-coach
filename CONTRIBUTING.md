@@ -8,11 +8,17 @@ Resumo: **1 task do Linear = 1 branch = 1 PR = 1 merge.** Nada vai direto para a
 ## 1. Antes de começar
 
 1. A task precisa existir no Linear (time `CS`): https://linear.app/cs-coach-demo/team/CS/active
-   Se não existir, crie no formato **O que / Como / Pronto quando** (ver `CLAUDE.md` → Tasks).
+   Se não existir, crie no formato **O que / Como / Arquivos / Pronto quando** (ver `CLAUDE.md` → Tasks).
+   A seção **Arquivos** lista o que a task **cria**, **altera** (com a função/trecho) e **só lê**.
 2. Confira as etiquetas:
    - **`Precisa do CS2`** → só faça numa máquina com o CS2 instalado (ou com a pasta `maps\` copiada).
    - Dependências ("blocked by") → não comece se a task que bloqueia não estiver em **Done**.
-3. Mova a task para **In Progress** e atribua a você.
+3. **Mais de uma task ao mesmo tempo:** compare a seção **Arquivos** com as tasks que já estão em
+   **In Progress**. Pode começar se nenhum arquivo de "Altera" se repetir. O `CLAUDE.md` não conta,
+   porque cada task edita a própria seção. Se um arquivo se repetir, espere a outra task entrar na `main`
+   ou combine quem mexe em qual trecho.
+4. Mova a task para **In Progress** e atribua a você. Se no meio do trabalho aparecer um arquivo que não
+   estava na lista, atualize a seção **Arquivos** da task na hora (é ela que avisa quem está em paralelo).
 
 ## 2. Branch
 
