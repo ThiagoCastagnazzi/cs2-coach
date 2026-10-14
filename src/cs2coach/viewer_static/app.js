@@ -534,6 +534,7 @@ function updateNades(t) {
 const focusIdx = meta.focus.length ? meta.focus[0] : 0;
 let lastAnimTick = 0, vmOn = false;
 let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
+let playerReady = false;   // CS-54: só refaz painel/linha do tempo depois que tudo foi montado
 const CAMS = ['pov', 'third', 'duel', 'free', 'fly', 'top', 'map'];
 let activeMistake = null, mistakeReached = false;
 const mistakes = meta.mistakes;
@@ -553,9 +554,11 @@ $('povSel').addEventListener('change', e => setPov(+e.target.value));
 /** Troca o jogador da câmera (sem animação: vem de clique na lista, seletor ou tecla). */
 function setPov(i) {
   if (i == null || i < 0 || i >= P) return;
+  const changed = i !== pov;
   pov = i; $('povSel').value = i;
   if (cam !== 'pov') frameCamera(false);
   paintRoster(true);
+  if (changed && playerReady) refreshPlayer();          // painel e linha do tempo seguem quem você vê (CS-54)
 }
 
 // ------------------------------------------------------------------ lista de jogadores (CS-33)
@@ -808,28 +811,38 @@ function roundClock(t) {
   return `Round ${rd.n} · ${el < 0 ? 'freeze ' + fmtClock(-el) : fmtClock(Math.max(0, 115 - el))}`;
 }
 const tlEvents = [];
-meta.kills.forEach(k => {
-  if (k.v !== focusIdx && k.a !== focusIdx) return;
-  const died = k.v === focusIdx;
-  const m = mk('div', 'mk' + (died ? ' death' : ' kill')); m.style.left = pct(k.t) + '%'; $('marks').append(m);
-  tlEvents.push({ t: k.t, text: `${pname(k.a)} matou ${pname(k.v)} · ${k.w}${k.hs ? ' (HS)' : ''}` });
-});
 const BOMB_TXT = { planted: 'Bomba plantada', defused: 'Bomba desarmada', exploded: 'Bomba explodiu' };
-(meta.bombs || []).forEach(bb => {
-  const m = mk('div', 'bm ' + bb.type); m.style.left = pct(bb.t) + '%'; $('marks').append(m);
-  tlEvents.push({ t: bb.t, text: BOMB_TXT[bb.type] + (bb.type !== 'exploded' && bb.p >= 0 ? ` por ${pname(bb.p)}` : '') });
-});
-mistakes.filter(m => m.sev !== 'good' && m.p === focusIdx).forEach(m => {
-  const b = mk('button', 'err'); b.type = 'button'; b.style.left = pct(m.t) + '%'; b.style.background = SEV_HEX[m.sev];
-  b.title = `R${m.round} · ${m.label} · ${m.weapon}`; b.setAttribute('aria-label', b.title);
-  tlEvents.push({ t: m.t, text: `${m.label} · ${m.weapon} · ${m.hit ? `acertou ${m.dmg}` : 'errou'}` });
-  b.addEventListener('pointerdown', e => e.stopPropagation());
-  b.addEventListener('click', e => { e.stopPropagation(); playMistake(m); });
-  $('marks').append(b);
-});
+// marcas do jogador da câmera (CS-54): abates/mortes, erros e duelos dele; a bomba vale para todos
+function buildMarks() {
+  const me = pov;
+  $('marks').replaceChildren(); tlEvents.length = 0;
+  meta.kills.forEach(k => {
+    if (k.v !== me && k.a !== me) return;
+    const m = mk('div', 'mk' + (k.v === me ? ' death' : ' kill')); m.style.left = pct(k.t) + '%'; $('marks').append(m);
+    tlEvents.push({ t: k.t, text: `${pname(k.a)} matou ${pname(k.v)} · ${k.w}${k.hs ? ' (HS)' : ''}` });
+  });
+  (meta.bombs || []).forEach(bb => {
+    const m = mk('div', 'bm ' + bb.type); m.style.left = pct(bb.t) + '%'; $('marks').append(m);
+    tlEvents.push({ t: bb.t, text: BOMB_TXT[bb.type] + (bb.type !== 'exploded' && bb.p >= 0 ? ` por ${pname(bb.p)}` : '') });
+  });
+  mistakes.filter(m => m.sev !== 'good' && m.p === me).forEach(m => {
+    const b = mk('button', 'err'); b.type = 'button'; b.style.left = pct(m.t) + '%'; b.style.background = SEV_HEX[m.sev];
+    b.title = `R${m.round} · ${m.label} · ${m.weapon}`; b.setAttribute('aria-label', b.title);
+    tlEvents.push({ t: m.t, text: `${m.label} · ${m.weapon} · ${m.hit ? `acertou ${m.dmg}` : 'errou'}` });
+    b.addEventListener('pointerdown', e => e.stopPropagation());
+    b.addEventListener('click', e => { e.stopPropagation(); playMistake(m); });
+    $('marks').append(b);
+  });
+  myDuels.forEach(d => {
+    const res = duelResult(d), bar = mk('div', 'dl ' + res);
+    bar.style.left = pct(d.t0) + '%'; bar.style.width = Math.max(0, pct(d.t1) - pct(d.t0)) + '%';
+    $('marks').append(bar);
+    tlEvents.push({ t: d.t0, text: `Duelo vs ${pname(duelOpp(d))} · ${DUEL_TXT[res].toLowerCase()} · ${duelSeen(d)}` });
+  });
+  tlEvents.sort((a, b) => a.t - b.t);
+}
 function tlTick(e) { const r = tl.getBoundingClientRect(); return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); }
 // tooltip da linha do tempo (só com mouse): evento a até 6 px do cursor, senão o relógio do round naquele ponto
-tlEvents.sort((a, b) => a.t - b.t);
 tl.addEventListener('pointermove', e => {
   if (e.pointerType !== 'mouse') return;
   const r = tl.getBoundingClientRect(), t = tlTick(e), px = (T1 - T0) / r.width;
@@ -992,8 +1005,9 @@ function placeThird(s) {
 
 // ------------------------------------------------------------------ erros
 const errBtn = $('errBtn'), panel = $('panel'), list = $('list');
-const mine = mistakes.filter(m => meta.focus.includes(m.p));
-$('errCount').textContent = mine.filter(m => m.sev === 'critical').length;
+let mine = [];                                         // erros do jogador da câmera (CS-54), em refreshPlayer
+const isMe = i => meta.focus.includes(i);
+const shortName = i => { const n = pname(i); return n.length > 12 ? n.slice(0, 11) + '…' : n; };
 let tab = 'worst', panelMode = 'errors';
 // o mesmo painel mostra "Meus erros" ou "Meus duelos" (CS-51); o botão do modo aberto fecha
 function togglePanel(v = !panel.classList.contains('on'), mode = panelMode) {
@@ -1020,7 +1034,7 @@ function currentList() {
   return mine;
 }
 function renderList() {
-  $('panelTitle').textContent = 'Meus erros';
+  $('panelTitle').textContent = isMe(pov) ? 'Meus erros' : `Erros de ${pname(pov)}`;
   const items = currentList();
   $('panelSub').textContent = tab === 'worst' ? 'Primeiros tiros imprecisos que erraram. Os que custaram a vida primeiro.'
     : tab === 'bad' ? 'Todos os primeiros tiros com movimento ou parada lenta.' : 'Todos os seus primeiros tiros, em ordem.';
@@ -1052,24 +1066,24 @@ function clearMistake() { activeMistake = null; activeDuel = null; hideCard(); }
 // ------------------------------------------------------------------ duelos (CS-51)
 // meta.duels vem do prepare quando o mapa (.cs2map) existe; jogadores por índice, first/winner = −1 quando não há
 const duelBtn = $('duelBtn');
-const myDuels = (meta.duels || []).filter(d => d.a === focusIdx || d.b === focusIdx);
+let myDuels = [];                                      // duelos do jogador da câmera (CS-54), em refreshPlayer
 let activeDuel = null;
 duelBtn.hidden = !meta.duels;
 $('panelModes').hidden = !meta.duels;
 document.querySelectorAll('#panelModes .mode').forEach(b => b.addEventListener('click', () => { togglePanel(true, b.dataset.mode); list.scrollTop = 0; }));
-$('duelCount').textContent = myDuels.length;
 duelBtn.addEventListener('click', () => togglePanel(!panelOpen('duels'), 'duels'));
-const duelOpp = d => (d.a === focusIdx ? d.b : d.a);
-const duelResult = d => (d.winner === focusIdx ? 'win' : d.winner >= 0 ? 'loss' : 'none');
+const duelOwner = d => (d.a === pov || d.b === pov ? pov : isMe(d.a) ? d.a : isMe(d.b) ? d.b : d.a);
+const duelOpp = d => (d.a === duelOwner(d) ? d.b : d.a);
+const duelResult = d => (d.winner === duelOwner(d) ? 'win' : d.winner >= 0 ? 'loss' : 'none');
 const DUEL_TXT = { win: 'Venceu', loss: 'Perdeu', none: 'Sem abate' };
 const fmtPct = v => (v == null ? '—' : `${Math.round(v)}%`);
 function duelSeen(d) {
-  if (d.first === focusIdx) return 'você viu primeiro';
+  if (d.first === duelOwner(d)) return isMe(d.first) ? 'você viu primeiro' : `${pname(d.first)} viu primeiro`;
   return d.first >= 0 ? `${pname(d.first)} viu primeiro` : 'ninguém mirava';
 }
 function renderDuels() {
-  $('panelTitle').textContent = 'Meus duelos';
-  const sum = meta.duel_summary || {}, s = (sum.players || {})[meta.players[focusIdx].key], m = sum.match;
+  $('panelTitle').textContent = isMe(pov) ? 'Meus duelos' : `Duelos de ${pname(pov)}`;
+  const sum = meta.duel_summary || {}, s = (sum.players || {})[meta.players[pov].key], m = sum.match;
   $('panelSub').textContent = s ? `${s.duels} duelos · venceu ${fmtPct(s.win_pct)} dos decididos · viu primeiro em ${fmtPct(s.seen_first_pct)}`
     + ` · vendo primeiro venceu ${fmtPct(s.win_pct_seen_first)}${m ? ` (partida: ${fmtPct(m.win_pct_seen_first)})` : ''}` : '';
   list.replaceChildren(...myDuels.map(d => {
@@ -1090,7 +1104,7 @@ function renderDuels() {
 function playDuel(d) {
   clearMistake(); activeDuel = d;
   if (innerWidth < 760) togglePanel(false);
-  setPov(focusIdx); setCam('pov', false);
+  setPov(duelOwner(d)); setCam('pov', false);
   seek(d.t0 - 64); setRate(1); setPlaying(true);
   if (panelOpen('duels')) renderDuels();
 }
@@ -1169,7 +1183,7 @@ function duelSentence(d, me) {
   return out.join(' ');
 }
 function duelContext() {
-  if (activeDuel) return [activeDuel, pov === activeDuel.a || pov === activeDuel.b ? pov : focusIdx];
+  if (activeDuel) return [activeDuel, duelOwner(activeDuel)];
   const d = duelOf(activeMistake);
   return d ? [d, activeMistake.p] : null;
 }
@@ -1207,13 +1221,17 @@ function paintDuelBar() {
   $('dbar').hidden = !near; document.body.classList.toggle('dbar-on', near);
   $('dbarHead').style.left = `${Math.max(0, Math.min(1, (tick - dbarLo) / (dbarHi - dbarLo))) * 100}%`;
 }
-myDuels.forEach(d => {
-  const res = duelResult(d), bar = mk('div', 'dl ' + res);
-  bar.style.left = pct(d.t0) + '%'; bar.style.width = Math.max(0, pct(d.t1) - pct(d.t0)) + '%';
-  $('marks').append(bar);
-  tlEvents.push({ t: d.t0, text: `Duelo vs ${pname(duelOpp(d))} · ${DUEL_TXT[res].toLowerCase()} · ${duelSeen(d)}` });
-});
-tlEvents.sort((a, b) => a.t - b.t);
+// troca de jogador da câmera (CS-54): erros, duelos, contagens, rótulos dos botões, linha do tempo e o painel aberto
+function refreshPlayer() {
+  mine = mistakes.filter(m => m.p === pov);
+  myDuels = (meta.duels || []).filter(d => d.a === pov || d.b === pov);
+  $('errCount').textContent = mine.filter(m => m.sev === 'critical').length;
+  $('duelCount').textContent = myDuels.length;
+  errBtn.querySelector('.long').textContent = isMe(pov) ? 'Meus erros' : `Erros de ${shortName(pov)}`;
+  duelBtn.querySelector('.long').textContent = isMe(pov) ? 'Meus duelos' : `Duelos de ${shortName(pov)}`;
+  buildMarks();
+  if (panel.classList.contains('on')) { (panelMode === 'duels' ? renderDuels : renderList)(); list.scrollTop = 0; }
+}
 function hideCard() { $('mcard').classList.remove('on'); document.body.classList.remove('card-on'); }
 function showCard(m) {
   const sev = $('mcSev'); sev.className = 'sev ' + m.sev; sev.textContent = m.label;
@@ -1735,6 +1753,7 @@ window.cs2coach = { seek, get tick() { return tick; }, get active() { return act
   grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
+refreshPlayer(); playerReady = true;
 setCam(cam, false);
 $('loading').classList.add('off');
 if (params.get('errors') === '1') togglePanel(true);

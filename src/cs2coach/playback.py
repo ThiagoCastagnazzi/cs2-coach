@@ -115,8 +115,10 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
     shot_ev = [[int(r.tick), pid(r.player)] for r in match.shots.itertuples(index=False) if r.tick >= t0]
 
     focus = [p["player"] for p in report["players"]]
-    worst = {p["player"]: [m["tick"] for m in p["worst_moments"]] for p in report["players"]}
-    first = shots[shots["first_shot"] & shots["player"].isin(focus)].sort_values("tick")
+    # erros de todos os jogadores (CS-54): o visualizador mostra os do jogador que você está vendo; o ★ é o `focus`
+    from .analysis import worst_moments
+    worst = {p: [m["tick"] for m in worst_moments(g, cfg)] for p, g in shots.groupby("player")}
+    first = shots[shots["first_shot"] & shots["player"].isin(pidx)].sort_values("tick")
     key_series = {}
     if has_keys:  # teclas tick a tick (sem o OR dos frames) de quem tem erro listado
         for p, g in tk[tk["player"].isin(set(first["player"]))].groupby("player"):

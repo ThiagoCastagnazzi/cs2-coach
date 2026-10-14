@@ -369,3 +369,15 @@ def test_prepare_sem_mapa_nao_tem_duelos():
     m.ticks = m.ticks.assign(health=100, duck=0.0, weapon=pd.Categorical(["AK-47"] * len(m.ticks)))
     meta = json.loads(prepare(m, None, None)["/api/meta.json"])
     assert meta["duels"] is None and meta["duel_summary"]["match"] is None
+
+
+def test_erros_de_todos_os_jogadores():
+    """CS-54: com o analisado = B, o tiro de A também vira erro no meta (o painel segue o jogador da câmera)."""
+    from tests.test_replay import make_match
+    m = make_match()
+    m.ticks = m.ticks.assign(health=100, duck=0.0, weapon=pd.Categorical(["AK-47"] * len(m.ticks)))
+    report = analyze(m, player_filter="B")
+    meta, _ = build_playback(m, enrich_shots(m), report)
+    names = [p["name"] for p in meta["players"]]
+    assert [names[i] for i in meta["focus"]] == ["B"]
+    assert [names[x["p"]] for x in meta["mistakes"]] == ["A"]

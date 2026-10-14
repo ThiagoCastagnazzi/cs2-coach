@@ -44,7 +44,10 @@ def prepare(match, player_filter: str | None, map_file: Path | None,
     report = analyze(match, DEFAULT_CONFIG, player_filter=player_filter, duels=duels)
     shots = enrich_shots(match, DEFAULT_CONFIG)
     meta, frames = build_playback(match, shots, report, duels=duels)
-    meta["duel_summary"] = {"match": report.get("duels"), "players": {p["player"]: p.get("duels") for p in report["players"]}}
+    from .detectors.duels import duel_stats            # resumo de todos (CS-54: o painel segue o jogador da câmera)
+    meta["duel_summary"] = {"match": report.get("duels"),
+                            "players": {p["key"]: duel_stats(duels, p["key"]) if duels is not None else None
+                                        for p in meta["players"]}}
     meta["has_map_tex"] = bool(tex_file and tex_file.exists())
     meta["has_map_mesh"] = bool(map_file and map_file.exists()) and not meta["has_map_tex"]
     meta["summary"] = [{"player": p["player"], "name": p["name"], "stats": p["stats"],
