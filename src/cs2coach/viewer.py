@@ -19,7 +19,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 
-from .analysis import analyze, enrich_shots
+from .analysis import analyze, build_match_duels, enrich_shots
 from .config import DEFAULT_CONFIG
 from .playback import build_playback
 from .replay import build_map_cloud
@@ -35,9 +35,16 @@ def prepare(match, player_filter: str | None, map_file: Path | None,
     `agents` = {"ct": glb, "t": glb} (models.py); sem eles o navegador desenha cápsulas.
     `viewmodels` = saída de `models.ensure_viewmodels` (arma na mão, CS-30). Arquivos grandes entram como `Path`
     e só são lidos quando o navegador pede (as animações/armas são carregadas sob demanda)."""
-    report = analyze(match, DEFAULT_CONFIG, player_filter=player_filter)
+    duels = None
+    if map_file and Path(map_file).exists() and match.ticks is not None:
+        try:                                  # duelos (CS-19/CS-51): ~15 s; sem eles o visualizador abre igual
+            duels = build_match_duels(match, Path(map_file), DEFAULT_CONFIG)
+        except Exception as e:  # noqa: BLE001
+            print(f"Duelos não calculados: {e}")
+    report = analyze(match, DEFAULT_CONFIG, player_filter=player_filter, duels=duels)
     shots = enrich_shots(match, DEFAULT_CONFIG)
-    meta, frames = build_playback(match, shots, report)
+    meta, frames = build_playback(match, shots, report, duels=duels)
+    meta["duel_summary"] = {"match": report.get("duels"), "players": {p["player"]: p.get("duels") for p in report["players"]}}
     meta["has_map_tex"] = bool(tex_file and tex_file.exists())
     meta["has_map_mesh"] = bool(map_file and map_file.exists()) and not meta["has_map_tex"]
     meta["summary"] = [{"player": p["player"], "name": p["name"], "stats": p["stats"],

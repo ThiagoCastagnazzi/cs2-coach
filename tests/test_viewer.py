@@ -325,3 +325,26 @@ def test_build_bombs_e_meta():
     meta, _ = build_playback(m, enrich_shots(m), analyze(m))
     keys = [p["key"] for p in meta["players"]]
     assert meta["bombs"] == [{"t": 200, "type": "planted", "p": keys.index("a")}]
+
+
+def test_duelos_no_meta():
+    """CS-51: duelos por índice de jogador; quem viu primeiro/venceu = −1 quando não há; tiro ausente = None."""
+    import numpy as np
+    from cs2coach.playback import duel_events
+    duels = pd.DataFrame({"round": [3, 4], "start": [100, 900], "end": [180, 950], "a": ["p1", "p1"], "b": ["p2", "p3"],
+                          "first_seen_by": ["p2", ""], "winner": ["p1", ""], "a_first_shot_tick": [120.0, np.nan],
+                          "b_first_shot_tick": [np.nan, np.nan], "distance": [812.0, 2400.0]})
+    idx = {"p1": 0, "p2": 1, "p3": 2}
+    ev = duel_events(duels, lambda k: idx.get(k, -1))
+    assert ev[0] == {"round": 3, "t0": 100, "t1": 180, "a": 0, "b": 1, "first": 1, "winner": 0, "a_shot": 120,
+                     "b_shot": None, "dist": 812}
+    assert (ev[1]["first"], ev[1]["winner"], ev[1]["a_shot"]) == (-1, -1, None)
+
+
+def test_prepare_sem_mapa_nao_tem_duelos():
+    from cs2coach.viewer import prepare
+    from tests.test_replay import make_match
+    m = make_match()
+    m.ticks = m.ticks.assign(health=100, duck=0.0, weapon=pd.Categorical(["AK-47"] * len(m.ticks)))
+    meta = json.loads(prepare(m, None, None)["/api/meta.json"])
+    assert meta["duels"] is None and meta["duel_summary"]["match"] is None

@@ -62,7 +62,7 @@ def _i16(a, scale=1.0):
 
 
 def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
-                   cfg: AnalysisConfig = DEFAULT_CONFIG) -> tuple[dict, bytes]:
+                   cfg: AnalysisConfig = DEFAULT_CONFIG, duels: pd.DataFrame | None = None) -> tuple[dict, bytes]:
     tk = match.ticks
     tk = tk[tk["team"].isin([2, 3])]
     names = match.players.set_index("player")["name"].to_dict()
@@ -200,8 +200,20 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
         "bombs": [] if getattr(match, "bombs", None) is None else [
             {"t": int(b.tick), "type": b.type, "p": pid(b.player)}
             for b in match.bombs.itertuples(index=False) if b.tick >= t0],
+        "duels": None if duels is None else duel_events(duels, pid),
     }
     return meta, frames
+
+
+def duel_events(duels: pd.DataFrame, pid) -> list[dict]:
+    """Duelos (CS-19) para o meta.json (CS-51): jogadores por índice; `first`/`winner` = −1 quando não houver;
+    `a_shot`/`b_shot` = 1º tiro de cada um no duelo (ou None)."""
+    who = lambda k: pid(k) if k else -1
+    shot = lambda v: None if pd.isna(v) else int(v)
+    return [{"round": int(d.round), "t0": int(d.start), "t1": int(d.end), "a": pid(d.a), "b": pid(d.b),
+             "first": who(d.first_seen_by), "winner": who(d.winner), "a_shot": shot(d.a_first_shot_tick),
+             "b_shot": shot(d.b_first_shot_tick), "dist": int(d.distance)}
+            for d in duels.itertuples(index=False)]
 
 
 def grenade_events(match, t0: int, pidx: dict) -> tuple[list, list]:
