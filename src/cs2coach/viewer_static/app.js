@@ -1038,10 +1038,12 @@ function renderList() {
   const items = currentList();
   $('panelSub').textContent = tab === 'worst' ? 'Primeiros tiros imprecisos que erraram. Os que custaram a vida primeiro.'
     : tab === 'bad' ? 'Todos os primeiros tiros com movimento ou parada lenta.' : 'Todos os seus primeiros tiros, em ordem.';
+  timeRows.length = 0;
   list.replaceChildren(...items.map(m => {
     const li = mk('li'), b = mk('button', 'row press'); b.type = 'button';
     if (activeMistake === m) b.setAttribute('aria-current', 'true');
     const t1 = mk('span', 't1'), d = mk('span', 'd'); d.style.background = SEV_HEX[m.sev]; t1.append(d, mk('span', 'x', m.label));
+    addTimeRow(b, t1, m.t - PRE, m.t + 32, m.round);
     const mm = mk('span', 'm'); mm.append(t1, mk('span', 't2', `${m.weapon} · ${m.hit ? `acertou ${m.dmg}` : 'errou'}`));
     const s = mk('span', 's', `${m.speed}/${m.acc}`); if (m.died) s.append(mk('i', null, 'morreu'));
     b.append(mk('span', 'rnd', 'R' + m.round), mm, s);
@@ -1049,6 +1051,7 @@ function renderList() {
     li.append(b); return li;
   }));
   if (!items.length) list.append(mk('li', 'empty', 'Nada aqui. Bom sinal.'));
+  listKey = null; listTimed = tab !== 'worst';         // "Para rever" é por gravidade: marca, mas não rola
 }
 
 const PRE = 160;                    // começa 2,5 s antes do tiro
@@ -1085,18 +1088,57 @@ function renderDuels() {
   const sum = meta.duel_summary || {}, s = (sum.players || {})[meta.players[pov].key], m = sum.match;
   $('panelSub').textContent = s ? `${s.duels} duelos · venceu ${fmtPct(s.win_pct)} dos decididos · viu primeiro em ${fmtPct(s.seen_first_pct)}`
     + ` · vendo primeiro venceu ${fmtPct(s.win_pct_seen_first)}${m ? ` (partida: ${fmtPct(m.win_pct_seen_first)})` : ''}` : '';
+  timeRows.length = 0;
   list.replaceChildren(...myDuels.map(d => {
     const li = mk('li'), b = mk('button', 'row press'); b.type = 'button';
     if (activeDuel === d) b.setAttribute('aria-current', 'true');
     const res = duelResult(d), t1 = mk('span', 't1'), dot = mk('span', 'd');
     dot.style.background = res === 'win' ? 'var(--good)' : res === 'loss' ? 'var(--critical)' : 'var(--ink-3)';
     t1.append(dot, mk('span', 'x', `vs ${pname(duelOpp(d))}`));
+    addTimeRow(b, t1, d.t0 - 64, d.t1, d.round);
     const mm = mk('span', 'm'); mm.append(t1, mk('span', 't2', `${duelSeen(d)} · ${d.dist} u`));
     b.append(mk('span', 'rnd', 'R' + d.round), mm, mk('span', 's ' + res, DUEL_TXT[res]));
     b.addEventListener('click', () => playDuel(d));
     li.append(b); return li;
   }));
   if (!myDuels.length) list.append(mk('li', 'empty', 'Nenhum duelo com o inimigo à vista.'));
+  listKey = null; listTimed = true;
+}
+
+// ---- a lista acompanha a demo (CS-56): já foi / agora / próximo, selo do round atual e rolagem sozinha
+// "agora" = a janela que o "rever" mostra (erro: 2,5 s antes do tiro até 0,5 s depois; duelo: 1 s antes até o fim)
+const timeRows = [];
+let listKey = null, listTimed = true, listUserAt = -1e9;
+function addTimeRow(b, t1, t0, t1Tick, round) {
+  const tag = mk('span', 'tag'); t1.append(tag);
+  timeRows.push({ b, tag, t0, t1: t1Tick, round });
+}
+// quem rola a lista com o mouse/dedo/teclado manda: a rolagem automática espera 4 s
+for (const ev of ['wheel', 'touchmove', 'pointerdown', 'keydown']) list.addEventListener(ev, () => { listUserAt = performance.now(); }, { passive: true });
+function paintListTime() {
+  if (!panel.classList.contains('on') || !timeRows.length) return;
+  const rd = roundAt(tick), rn = rd ? rd.n : -1;
+  let next = null, nextT = Infinity, firstNow = null;
+  const now = [];
+  for (const r of timeRows) {
+    if (tick >= r.t0 && tick <= r.t1) { now.push(r); if (!firstNow || r.t0 < firstNow.t0) firstNow = r; }
+    else if (r.t0 > tick && r.t0 < nextT) { next = r; nextT = r.t0; }
+  }
+  const key = `${rn}|${now.map(r => r.t0).join(',')}|${next ? next.t0 : ''}`;
+  if (key === listKey) return;
+  const first = listKey === null; listKey = key;
+  for (const r of timeRows) {
+    const st = now.includes(r) ? 'now' : r === next ? 'next' : tick > r.t1 ? 'past' : '';
+    r.b.classList.toggle('past', st === 'past'); r.b.classList.toggle('now', st === 'now');
+    r.tag.className = 'tag ' + st; r.tag.textContent = st === 'now' ? 'agora' : st === 'next' ? 'próximo' : '';
+    r.b.querySelector('.rnd').classList.toggle('cur', r.round === rn);
+  }
+  const target = firstNow || next || timeRows[timeRows.length - 1];
+  if (!listTimed || performance.now() - listUserAt < 4000) return;
+  // o alvo fica a ~1/4 da altura, com os anteriores (já foram) ainda à vista em cima
+  const li = target.b.parentElement, lr = list.getBoundingClientRect(), r = li.getBoundingClientRect();
+  const top = Math.max(0, list.scrollTop + r.top - lr.top - list.clientHeight * 0.25);
+  if (Math.abs(top - list.scrollTop) > 2) list.scrollTo({ top, behavior: first || REDUCED ? 'auto' : 'smooth' });
 }
 // volta 1 s antes de os dois se verem, na câmera em que você já está (CS-55: a câmera só muda pelos botões de baixo;
 // a Duelo fica com esse adversário), e toca em velocidade normal
@@ -1645,6 +1687,7 @@ function update() {
   vmOn = !!VM && cam === 'pov' && ps.present && ps.alive;
   if (vmOn) updateViewmodel(ps, dtAnim);
   paintDuelBar();
+  paintListTime();
   paintGhost(dtAnim);
   // HUD
   if (ps.present) paintKeys(pov, tick);
