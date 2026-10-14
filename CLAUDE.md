@@ -106,6 +106,9 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
 - **Configurações (CS-34):** a engrenagem no topo liga/desliga lista de jogadores, nomes, traçantes, teclas, medidor
   e mira, e ajusta o campo de visão (90° = o do CS2). Fica salvo no navegador. Ali também ficam **"Copiar link deste
   momento"** (tick + jogador + câmera; abre neste PC com a mesma demo no visualizador) e a lista de atalhos (`?`).
+- **Seguir e clicar (CS-35):** quando o jogador da câmera morre com a demo tocando, a câmera vai para **quem matou**
+  1,5 s depois (ou para o próximo do time, ou fica: escolha em Configurações → "Quando o jogador morre"). Não troca
+  no modo "Meus erros" nem ao voltar na linha do tempo. **Clique num boneco** (em qualquer câmera) para ver por ele.
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -572,8 +575,13 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   `tracers.visible`, FOV). O FOV é o horizontal em 4:3 como no CS2 e vira vertical para o three
   (`2·atan(tan(h/2)·3/4)`: 90° → 73,7°). A ajuda (`?`) é gerada de `SHORTCUTS`, a única lista de atalhos.
   `Esc` fecha primeiro a ajuda, depois as configurações, depois cartão/painel, e funciona com foco no controle de FOV.
+- **Seguir ao morrer / clicar (CS-35):** `checkFollow` roda a cada frame antes da câmera: borda vivo→morto do jogador
+  da câmera, tocando para frente, fora de `activeMistake` → agenda a troca para o tick da morte + 96 (`FOLLOW_DELAY`);
+  trocar de jogador ou voltar no tempo cancela. Sem matador vivo (ou com "próximo do time") vai para o 1º vivo do
+  mesmo lado na ordem das teclas. Clique: cada jogador guarda a projeção do pé e da cabeça (`pl.scr`); vale o segmento
+  mais perto do clique até 40 px (`PICK_PX`), e só se o ponteiro andou ≤ 5 px (arrastar a câmera não conta).
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
-  `setCam`, `slots` (testes e depuração).
+  `setCam`, `slots`, `settings`, `setSetting`, `momentUrl`, `screenOf` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
   (three r170), mapeados no importmap do `index.html`.
 

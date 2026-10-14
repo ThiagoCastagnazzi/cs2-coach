@@ -311,6 +311,10 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       <h2>Configurações</h2>
       <h3>Na tela</h3>
       <div id="setList"></div>
+      <h3>Quando o jogador morre</h3>
+      <div class="seg2" id="followSeg" role="group" aria-label="Quando o jogador da câmera morre">
+        <button type="button" data-v="killer">Ver quem matou</button><button type="button" data-v="team">Próximo do time</button><button type="button" data-v="stay">Ficar</button>
+      </div>
       <h3>Câmera</h3>
       <label class="rng" for="fovIn"><span>Campo de visão</span><output id="fovOut">90°</output><input type="range" id="fovIn" min="70" max="110" step="1" value="90"></label>
       <div class="acts2">
