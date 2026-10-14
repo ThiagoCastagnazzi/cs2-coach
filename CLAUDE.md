@@ -154,13 +154,14 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   "Ver de fora" troca para a câmera livre para ver a cena de cima/atrás.
 - **Meus duelos (CS-51):** botão ao lado de "Meus erros" (no celular, o seletor Erros | Duelos dentro do painel).
   Resumo (duelos, % vencidos, % em que viu primeiro, % vencidos vendo primeiro × a partida) e a lista (round,
-  adversário, quem viu primeiro, distância, venceu/perdeu). Clicar volta 1 s antes de os dois se verem, na câmera
-  Duelo com esse adversário. Na linha do tempo, uma faixa por duelo (verde = venceu, vermelho = perdeu, cinza = sem
+  adversário, quem viu primeiro, distância, venceu/perdeu). Clicar volta 1 s antes de os dois se verem, na **Visão**
+  do jogador (CS-53: a câmera só muda pelos botões de baixo; a Duelo, se escolhida, fica com esse adversário). Na linha do tempo, uma faixa por duelo (verde = venceu, vermelho = perdeu, cinza = sem
   abate). Os duelos são calculados ao abrir (~15 s a mais) quando o mapa do CS2 existe; sem o mapa, o botão some.
 - **Duelo no cartão e na câmera Duelo (CS-45):** quando o erro cai num duelo (`mistakes[].duel` = índice em
   `meta.duels`), o cartão ganha a frase "Ele te viu N ms antes… Você reagiu em X ms e ficou exposto Y ms… Sua mira
-  estava a Z° da cabeça dele (lateral, altura)". Na câmera Duelo (duelo clicado ou erro em duelo), uma barrinha no topo
-  com as marcas "ele te viu / você viu / os dois se viram / seu tiro / tiro dele" e o tick atual.
+  estava a Z° da cabeça dele (lateral, altura)". Com um duelo em foco (duelo clicado ou erro em duelo), em qualquer
+  câmera e perto do tempo do duelo (2 s antes a 3 s depois), uma barrinha no topo com as marcas "se viram" (ou "<nome>
+  viu" em ticks diferentes) e "<nome> atirou" do 1º tiro de cada um, e o tick atual (CS-53).
 - Pular na linha do tempo cancela a troca automática de câmera agendada (CS-35), e ela não acontece durante a revisão
   de um duelo: antes, a troca de uma morte anterior disparava depois do pulo e mudava quem é "você".
 - **Fantasma do tiro certo (CS-46):** nos erros de movimento (em movimento, atirou cedo, parou devagar), o cartão diz
