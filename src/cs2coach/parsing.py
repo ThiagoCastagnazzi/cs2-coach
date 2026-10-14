@@ -13,7 +13,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .weapons import is_gun
+from .keys_estimate import estimate_keys
+from .weapons import WEAPONS, is_gun
 
 # Teclas que o visualizador mostra. Ordem = bit na coluna `keys` (uint16) de MatchData.ticks.
 # Valor = bit no bitfield `buttons` do demoparser2 (src/parser/src/maps.rs → BUTTONMAP).
@@ -62,7 +63,8 @@ class MatchData:
             tick, player, speed
     ticks:  estado completo por tick e por jogador (usado no mapa 3D / replay / visualizador)
             tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck (0..1), weapon,
-            keys (uint16, bits na ordem de KEY_NAMES; só existe se a demo tiver `buttons`)
+            keys (uint16, bits na ordem de KEY_NAMES): de `buttons` quando a demo grava; senão estimadas
+            (keys_estimate.py, CS-27). A origem fica em `meta["keys_source"]` = "demo" | "estimado"
     rounds: um round por linha: round, start (fim do freeze), end, winner (2=T, 3=CT)
     grenades:      um lançamento por linha: id, type (smoke/flash/he/molotov/decoy), player, team,
                    start (saiu da mão), end (último tick em que o projétil se moveu = pousou/estourou)
@@ -170,10 +172,13 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
     # --- Estado por tick (velocidade, posição, mira) ----------------------
     props = ["X", "Y", "Z", "pitch", "yaw", "velocity_X", "velocity_Y",
              "is_alive", "team_num", "health", "duck_amount", "active_weapon_name"]
+    # para estimar as teclas quando a demo não grava `buttons` (FACEIT): queda/pulo, agachar pedido, aperto de pulo
+    extra = ["buttons", "velocity_Z", "is_airborne", DESIRES_DUCK, JUMP_PRESS]
     try:
-        tk = parser.parse_ticks(props + ["buttons"])
-    except Exception:  # demo antiga/sem a prop: segue sem as teclas
+        tk = parser.parse_ticks(props + extra)
+    except Exception:  # demo antiga/sem alguma prop: segue sem as teclas
         tk = parser.parse_ticks(props)
+    keys, keys_source = _ticks_keys(tk, events.get("weapon_fire"))
     ticks = pd.DataFrame({
         "tick": tk["tick"].astype(int),
         "player": _keys(tk["steamid"], tk["name"]),
@@ -185,7 +190,7 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
         "health": tk["health"].fillna(0).astype("int16"),
         "duck": (tk["duck_amount"] if "duck_amount" in tk else 0.0).fillna(0).astype("float32"),
         "weapon": tk["active_weapon_name"].astype("category"),
-        **({"keys": buttons_to_keys(tk["buttons"])} if "buttons" in tk and tk["buttons"].notna().any() else {}),
+        **({"keys": keys} if keys is not None else {}),
     }).sort_values(["player", "tick"]).reset_index(drop=True)
     speeds = ticks[["tick", "player", "speed"]]
 
@@ -214,7 +219,7 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
         deaths=deaths,
         speeds=speeds,
         players=players,
-        meta={"file": path.name, "server": header.get("server_name", "")},
+        meta={"file": path.name, "server": header.get("server_name", ""), "keys_source": keys_source},
         ticks=ticks,
         rounds=rounds,
         grenades=grenades,
@@ -222,6 +227,36 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
         effects=effects,
         bombs=bombs,
     )
+
+
+DESIRES_DUCK = "CCSPlayerPawn.CCSPlayer_MovementServices.m_bDesiresDuck"
+JUMP_PRESS = "CCSPlayerPawn.CCSPlayer_MovementServices.m_nLastActualJumpPressTick"
+
+
+def _ticks_keys(tk: pd.DataFrame, weapon_fire: pd.DataFrame | None) -> tuple[np.ndarray | None, str | None]:
+    """Teclas por linha de `tk`: do `buttons` quando a demo grava; senão estimadas (CS-27). (None, None) = sem dado."""
+    if "buttons" in tk and tk["buttons"].notna().any():
+        return buttons_to_keys(tk["buttons"]), "demo"
+    if not {"velocity_X", "velocity_Y", "yaw"} <= set(tk.columns):
+        return None, None
+    df = pd.DataFrame({
+        "player": _keys(tk["steamid"], tk["name"]),
+        "tick": tk["tick"].astype(int),
+        "vx": tk["velocity_X"], "vy": tk["velocity_Y"], "yaw": tk["yaw"],
+        "alive": tk["is_alive"].fillna(False).astype(bool),
+        **({"vz": tk["velocity_Z"]} if "velocity_Z" in tk else {}),
+        **({"airborne": tk["is_airborne"]} if "is_airborne" in tk else {}),
+        **({"duck": tk["duck_amount"]} if "duck_amount" in tk else {}),
+        **({"duck_wish": tk[DESIRES_DUCK]} if DESIRES_DUCK in tk else {}),
+        **({"jump_press": tk[JUMP_PRESS]} if JUMP_PRESS in tk else {}),
+        "weapon": tk["active_weapon_name"],
+    })
+    fire = None
+    if weapon_fire is not None and not weapon_fire.empty:
+        fire = pd.DataFrame({"player": _keys(weapon_fire["user_steamid"], weapon_fire["user_name"]),
+                             "tick": weapon_fire["tick"].astype(int)})
+    wmax = {w.name: w.max_speed for w in WEAPONS.values()}
+    return estimate_keys(df, fire, wmax), "estimado"
 
 
 def build_bombs(events: dict) -> pd.DataFrame:

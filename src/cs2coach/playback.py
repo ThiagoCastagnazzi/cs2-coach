@@ -195,6 +195,7 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
         "mistakes": mistakes, "categories": CATEGORIES, "labels": LABELS,
         "inaccurate": sorted(INACCURATE),
         "has_keys": has_keys, "key_names": KEY_NAMES, "keys_window": KEYS_WINDOW,
+        "keys_source": (match.meta.get("keys_source") or "demo") if has_keys else None,   # "demo" | "estimado" (CS-27)
         "grenades": grenades, "effects": effects,
         "bombs": [] if getattr(match, "bombs", None) is None else [
             {"t": int(b.tick), "type": b.type, "p": pid(b.player)}

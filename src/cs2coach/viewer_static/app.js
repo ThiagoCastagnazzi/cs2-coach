@@ -37,6 +37,12 @@ const HAS_KEYS = !!meta.has_keys && FX.keys != null;
 const KBIT = Object.fromEntries((meta.key_names || []).map((n, i) => [n, 1 << i]));
 const keyEls = [...document.querySelectorAll('#keys [data-k]')].map(el => [el, KBIT[el.dataset.k] || 0]);
 document.body.classList.toggle('has-keys', HAS_KEYS);
+// CS-27: demos que não gravam `buttons` (FACEIT) trazem teclas estimadas pelo movimento; sem nenhuma, avisa
+const KEYS_EST = HAS_KEYS && meta.keys_source === 'estimado';
+const EST_TIP = 'Esta demo não grava os botões (ex.: FACEIT). As teclas são estimadas pela aceleração do jogador: '
+  + 'W/A/S/D acertam ~90% dos ticks; Shift e M1 segurado aparecem menos do que no jogo.';
+$('keysEst').hidden = !KEYS_EST; $('keysEst').title = EST_TIP;
+document.body.classList.toggle('no-keys', !HAS_KEYS);
 let lastKeys = -1, lastKeysPov = -1;
 /** Teclas do frame que contém o tick t (OR dos ticks do frame). */
 function keysAt(p, t) {
@@ -1040,7 +1046,7 @@ function showCard(m) {
   else txt = `Tiro preciso (${m.speed} u/s, limite ${m.acc}).` + (m.stop_ms != null ? ` Parada em ${m.stop_ms} ms.` : '');
   if (m.keys && m.sev !== 'good') {
     const held = ['W', 'A', 'S', 'D'].filter(k => m.keys[m.keys.length - 1] & KBIT[k]);
-    if (held.length) txt += ` No clique você ainda segurava ${held.join(' + ')}.`;
+    if (held.length) txt += ` No clique você ${KEYS_EST ? 'provavelmente ' : ''}ainda segurava ${held.join(' + ')}.`;
   }
   if (m.died) txt += ' Você morreu nos 2 s seguintes.';
   $('mcText').textContent = txt;
@@ -1099,7 +1105,9 @@ function drawKeyLanes(m) {
     }
   });
   add('line', { x1: X(n - 1), x2: X(n - 1), y1: 0, y2: H, stroke: SEV_HEX[m.sev], 'stroke-width': 1.5 });
-  box.replaceChildren(svg); box.hidden = false;
+  box.replaceChildren(svg);
+  if (KEYS_EST) { const note = mk('p', 'est-note', 'Teclas estimadas pelo movimento: esta demo não grava os botões.'); note.title = EST_TIP; box.append(note); }
+  box.hidden = false;
 }
 function nextMistake(dir = 1, via = 'pointer') {
   const items = currentList().length ? currentList() : mine;
