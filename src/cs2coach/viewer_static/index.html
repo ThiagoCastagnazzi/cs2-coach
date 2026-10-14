@@ -89,6 +89,29 @@ select.pill { appearance: none; -webkit-appearance: none; padding-right: 28px; m
 .speedo .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #fff; border-radius: 1px; }
 .speedo .legend { display: flex; justify-content: space-between; font: 500 10.5px var(--mono); color: var(--ink-3); margin-top: 4px; }
 
+/* teclas pressionadas (CS-24) — reflete o dado do tick: sem transição */
+.keys { position: absolute; right: 12px; bottom: 12px; z-index: 4; padding: 8px 10px 10px; border-radius: 14px; display: none; transition: transform 200ms var(--ease-out); }
+body.has-keys .keys { display: block; }
+.keys .cap { font-size: 10.5px; color: var(--ink-3); letter-spacing: .04em; margin: 0 0 6px 1px; max-width: 196px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kgrid { display: grid; grid-template-columns: repeat(3, 30px) 6px repeat(2, 30px); grid-auto-rows: 30px; gap: 4px; }
+.kk { display: grid; place-items: center; border-radius: 7px; background: var(--raise-2); box-shadow: inset 0 -2px 0 rgba(0,0,0,0.35);
+  font: 600 12px/1 var(--mono); color: var(--ink-3); }
+.kk.sm { font-size: 9.5px; letter-spacing: -.02em; }
+.kk.on { background: var(--ink); color: #0b0b0c; box-shadow: none; }
+.kk.on.fire { background: var(--critical); color: #fff; }
+.kk.on.walk { background: var(--warning); color: #0b0b0c; }
+body.panel-on .keys { transform: translateX(-372px); }
+.mckeys { margin: -6px 0 12px; }
+@media (max-width: 760px) {
+  .keys { right: auto; left: 12px; bottom: 92px; padding: 6px 8px 8px; }
+  .keys .cap { display: none; }
+  .kgrid { grid-template-columns: repeat(3, 24px) 4px repeat(2, 24px); grid-auto-rows: 24px; gap: 3px; }
+  .kk { font-size: 10.5px; } .kk.sm { font-size: 8px; }
+  body.panel-on .keys { transform: none; }
+  .mcard.on ~ .keys { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .keys { transition: none; } }
+
 /* cartão do erro */
 .mcard { position: absolute; left: 12px; bottom: 92px; width: min(420px, calc(100% - 24px)); z-index: 6; padding: 16px; border-radius: 16px; display: none; }
 .mcard.on { display: block; animation: pop 200ms var(--ease-out); transform-origin: bottom left; }
@@ -213,11 +236,29 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       <h3 id="mcTitle"></h3>
       <p id="mcText"></p>
       <div id="mcSpark" style="margin:-4px 0 12px"></div>
+      <div id="mcKeys" class="mckeys" hidden></div>
       <div class="acts">
         <button class="btn primary press" id="mcNext" type="button">Próximo erro</button>
         <button class="btn press" id="mcAgain" type="button">Repetir</button>
         <button class="btn press" id="mcOutside" type="button">Ver de fora</button>
         <button class="btn press" id="mcClose" type="button">Continuar</button>
+      </div>
+    </div>
+
+    <div class="keys glass" id="keys" aria-label="Teclas pressionadas" role="img">
+      <div class="cap" id="keysCap">TECLAS</div>
+      <div class="kgrid">
+        <span class="kk" data-k="W" style="grid-area:1/2">W</span>
+        <span class="kk fire" data-k="FIRE" style="grid-area:1/5" title="Tiro">M1</span>
+        <span class="kk" data-k="M2" style="grid-area:1/6" title="Botão direito">M2</span>
+        <span class="kk" data-k="A" style="grid-area:2/1">A</span>
+        <span class="kk" data-k="S" style="grid-area:2/2">S</span>
+        <span class="kk" data-k="D" style="grid-area:2/3">D</span>
+        <span class="kk" data-k="RELOAD" style="grid-area:2/5" title="Recarregar">R</span>
+        <span class="kk" data-k="USE" style="grid-area:2/6" title="Usar">E</span>
+        <span class="kk sm walk" data-k="WALK" style="grid-area:3/1" title="Andar">SHIFT</span>
+        <span class="kk sm" data-k="DUCK" style="grid-area:3/2" title="Agachar">CTRL</span>
+        <span class="kk sm" data-k="JUMP" style="grid-area:3/3/4/7" title="Pular">ESPAÇO</span>
       </div>
     </div>
 

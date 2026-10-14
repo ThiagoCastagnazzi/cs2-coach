@@ -29,6 +29,27 @@ const P = meta.players.length, NF = meta.frames, NFLD = meta.fields.length, STEP
 const FX = Object.fromEntries(meta.fields.map((f, i) => [f, i]));
 $('mapName').textContent = meta.map;
 
+// ------------------------------------------------------------------ teclas (CS-24)
+const HAS_KEYS = !!meta.has_keys && FX.keys != null;
+const KBIT = Object.fromEntries((meta.key_names || []).map((n, i) => [n, 1 << i]));
+const keyEls = [...document.querySelectorAll('#keys [data-k]')].map(el => [el, KBIT[el.dataset.k] || 0]);
+document.body.classList.toggle('has-keys', HAS_KEYS);
+let lastKeys = -1, lastKeysPov = -1;
+/** Teclas do frame que contém o tick t (OR dos ticks do frame). */
+function keysAt(p, t) {
+  const f = Math.max(0, Math.min(NF - 1, Math.floor((t - T0) / STEP)));
+  const v = frames[(f * P + p) * NFLD + FX.keys];
+  return v === MISSING ? 0 : v & 0xffff;
+}
+function paintKeys(p, t) {
+  if (!HAS_KEYS) return;
+  const v = keysAt(p, t);
+  if (p !== lastKeysPov) { $('keysCap').textContent = `TECLAS · ${meta.players[p].name}`; lastKeysPov = p; }
+  if (v === lastKeys) return;
+  lastKeys = v;
+  for (const [el, b] of keyEls) el.classList.toggle('on', (v & b) !== 0);
+}
+
 // ------------------------------------------------------------------ cena
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -306,28 +327,68 @@ function showCard(m) {
   else if (m.cat === 'NO_AR') txt = `Tiro no ar: a imprecisão é máxima. Fora de jump-spots com AWP/scout, quase nunca compensa.`;
   else if (m.cat === 'PAROU_DEVAGAR') txt = `Você só soltou a tecla: levou ${m.stop_ms ?? '—'} ms para parar. Com counter-strafe (tecla oposta) leva ~60 ms.`;
   else txt = `Tiro preciso (${m.speed} u/s, limite ${m.acc}).` + (m.stop_ms != null ? ` Parada em ${m.stop_ms} ms.` : '');
+  if (m.keys && m.sev !== 'good') {
+    const held = ['W', 'A', 'S', 'D'].filter(k => m.keys[m.keys.length - 1] & KBIT[k]);
+    if (held.length) txt += ` No clique você ainda segurava ${held.join(' + ')}.`;
+  }
   if (m.died) txt += ' Você morreu nos 2 s seguintes.';
   $('mcText').textContent = txt;
   drawSpark(m);
+  drawKeyLanes(m);
   $('mcard').classList.add('on');
 }
 // mini-gráfico: velocidade nos 750 ms antes do tiro vs limite de precisão
+// GUT = margem esquerda dos rótulos das faixas de teclas (mesmo eixo X nos dois gráficos)
+const GUT = 40;
 function drawSpark(m) {
   const NS = 'http://www.w3.org/2000/svg', W = 400, H = 64, pad = 4;
+  const gut = m.keys ? GUT : pad;
   const pts = []; for (let t = m.t - 48; t <= m.t; t += STEP) { const s = stateAt(m.p, t, {}); if (s.present) pts.push([t, s.speed]); }
   const ymax = Math.max(m.max || 250, ...pts.map(p => p[1])) * 1.05;
-  const X = t => pad + (t - (m.t - 48)) / 48 * (W - pad * 2), Y = v => H - pad - v / ymax * (H - pad * 2);
+  const X = t => gut + (t - (m.t - 48)) / 48 * (W - gut - pad), Y = v => H - pad - v / ymax * (H - pad * 2);
   const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', '100%');
   svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `Velocidade antes do tiro; limite ${m.acc} u/s`);
   const add = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); return e; };
-  add('rect', { x: pad, y: pad, width: W - pad * 2, height: Math.max(0, Y(m.acc) - pad), fill: '#d03b3b', opacity: 0.1 });
-  add('line', { x1: pad, x2: W - pad, y1: Y(m.acc), y2: Y(m.acc), stroke: '#b9b8b1', 'stroke-dasharray': '3 3' });
+  add('rect', { x: gut, y: pad, width: W - gut - pad, height: Math.max(0, Y(m.acc) - pad), fill: '#d03b3b', opacity: 0.1 });
+  add('line', { x1: gut, x2: W - pad, y1: Y(m.acc), y2: Y(m.acc), stroke: '#b9b8b1', 'stroke-dasharray': '3 3' });
   if (pts.length) add('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(''), fill: 'none', stroke: '#3987e5', 'stroke-width': 2, 'stroke-linejoin': 'round' });
   add('circle', { cx: X(m.t), cy: Y(m.speed), r: 4, fill: SEV_HEX[m.sev], stroke: '#141518', 'stroke-width': 2 });
-  const lb = add('text', { x: pad + 2, y: Y(m.acc) - 4, fill: '#b9b8b1', 'font-size': 10, 'font-family': 'ui-monospace, monospace' }); lb.textContent = `limite ${m.acc} u/s`;
+  if (m.keys) { const v = add('text', { x: gut - 6, y: pad + 8, fill: '#85847e', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'ui-monospace, monospace' }); v.textContent = 'u/s'; }
+  const lb = add('text', { x: gut + 2, y: Y(m.acc) - 4, fill: '#b9b8b1', 'font-size': 10, 'font-family': 'ui-monospace, monospace' }); lb.textContent = `limite ${m.acc} u/s`;
   const l2 = add('text', { x: W - pad, y: H - 2, fill: '#85847e', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'ui-monospace, monospace' }); l2.textContent = 'tiro';
-  const l3 = add('text', { x: pad, y: H - 2, fill: '#85847e', 'font-size': 10, 'font-family': 'ui-monospace, monospace' }); l3.textContent = '-750 ms';
+  const l3 = add('text', { x: gut, y: H - 2, fill: '#85847e', 'font-size': 10, 'font-family': 'ui-monospace, monospace' }); l3.textContent = '-750 ms';
   $('mcSpark').replaceChildren(svg);
+}
+// faixas de teclas tick a tick nos mesmos 750 ms (A/D trocando = counter-strafe)
+function drawKeyLanes(m) {
+  const box = $('mcKeys');
+  if (!m.keys) { box.hidden = true; box.replaceChildren(); return; }
+  const NS = 'http://www.w3.org/2000/svg', W = 400, pad = 4, LH = 7, GAP = 3, n = m.keys.length;
+  const lanes = [['W', '#b9b8b1'], ['A', '#3987e5'], ['S', '#b9b8b1'], ['D', '#3987e5'],
+                 ['WALK', '#fab219', 'SHIFT'], ['DUCK', '#85847e', 'CTRL'], ['JUMP', '#b9b8b1', 'PULO'], ['FIRE', '#d03b3b', 'M1']]
+    .filter(([k], i) => i < 4 || k === 'FIRE' || m.keys.some(v => v & KBIT[k]));
+  const H = lanes.length * (LH + GAP) + 2;
+  const X = i => GUT + i / (n - 1) * (W - GUT - pad), cw = (W - GUT - pad) / (n - 1);
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', '100%');
+  const held = lanes.map(([k, , lab]) => (lab || k) + ' ' + m.keys.filter(v => v & KBIT[k]).length).join(', ');
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `Teclas nos 750 ms antes do tiro (ticks apertados): ${held}`);
+  const add = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); return e; };
+  lanes.forEach(([k, col, lab], li) => {
+    const y = 1 + li * (LH + GAP);
+    const t = add('text', { x: GUT - 6, y: y + LH - 0.5, fill: '#85847e', 'font-size': 9, 'text-anchor': 'end', 'font-family': 'ui-monospace, monospace' });
+    t.textContent = lab || k;
+    add('rect', { x: GUT, y, width: W - GUT - pad, height: LH, rx: 2, fill: 'rgba(255,255,255,0.05)' });
+    // junta ticks seguidos num retângulo só
+    for (let i = 0; i < n; i++) {
+      if (!(m.keys[i] & KBIT[k])) continue;
+      let j = i; while (j + 1 < n && (m.keys[j + 1] & KBIT[k])) j++;
+      const x0 = Math.max(GUT, X(i) - cw / 2), x1 = Math.min(W - pad, X(j) + cw / 2);
+      add('rect', { x: x0, y, width: Math.max(2, x1 - x0), height: LH, rx: 2, fill: col });
+      i = j;
+    }
+  });
+  add('line', { x1: X(n - 1), x2: X(n - 1), y1: 0, y2: H, stroke: SEV_HEX[m.sev], 'stroke-width': 1.5 });
+  box.replaceChildren(svg); box.hidden = false;
 }
 function nextMistake(dir = 1, via = 'pointer') {
   const items = currentList().length ? currentList() : mine;
@@ -399,6 +460,7 @@ function update() {
     controls.target.copy(p); camera.position.set(p.x + 0.01, p.y + 22, p.z);
   }
   // HUD
+  if (ps.present) paintKeys(pov, tick);
   if (ps.present) {
     $('hudName').textContent = meta.players[pov].name;
     $('hudHp').textContent = ps.alive ? ps.hp : 'morto';

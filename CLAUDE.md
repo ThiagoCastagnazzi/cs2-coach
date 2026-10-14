@@ -87,6 +87,7 @@ cs2coach map de_dust2 de_mirage                 :: só extrai mapas (cache em ma
 - **Primeira vez em cada mapa:** o programa acha o CS2 (Steam), baixa o Source2Viewer-CLI para
   `tools\` e exporta o mapa para `maps\<mapa>.cs2map` (~1 min, ~5 MB). Nas próximas vezes é instantâneo.
   Se não achar o CS2: `--cs2 "...\Counter-Strike Global Offensive\game\csgo"`. Sem mapa, usa a nuvem de pontos.
+- **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `1` visão do jogador · `2` câmera livre · `3` de cima · `X` raio-X · Esc fecha painel/cartão.
 - **Meus erros:** a lista (Para rever / Imprecisos / Todos) e os pontos vermelhos na linha do tempo.
@@ -191,13 +192,15 @@ cs2-coach/
 | `hurts` | dano de arma de fogo | `tick, attacker, victim, weapon, hitgroup, dmg_health` |
 | `deaths` | morte | `tick, victim, attacker, weapon, headshot` |
 | `speeds` | jogador × tick | `tick, player, speed` (velocidade horizontal, u/s) |
-| `ticks` | jogador × tick | `tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck, weapon` |
+| `ticks` | jogador × tick | `tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck, weapon, keys` |
 | `rounds` | round | `round, start (fim do freeze), end, winner (2=T, 3=CT, 0=?)` |
 | `players` | jogador | `player, name, team, shots` |
 
 - `player` = SteamID64 em texto (bots viram `BOT:<nick>`).
 - `team`: 2 = T, 3 = CT.
 - `round` começa em 1. Aquecimento é removido por padrão.
+- `keys` (uint16) = teclas apertadas no tick, um bit por tecla na ordem de `parsing.KEY_NAMES`
+  (W, A, S, D, JUMP, DUCK, WALK, FIRE, M2, RELOAD, USE). Só existe se a demo tiver `buttons`.
 
 Depois dos detectores, `shots` ganha: `burst_id, first_shot, bullet_in_burst, max_speed,
 accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit, damage, died_after`.
@@ -212,6 +215,12 @@ accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit
 - Num tiro que mata, a vítima já aparece `is_alive=False` **no próprio tick** do tiro. Use o tick anterior para saber quem estava vivo.
 - Steamids vêm como **string** nos eventos e como **uint64** no `parse_ticks`. `parsing.py` normaliza.
 - `ducking` não vem em todas as demos; use **`duck_amount`** (0..1). Olho = Z + 64 − 18·duck.
+- **`buttons`** (u64 no `parse_ticks`) = teclas apertadas no tick. Bits (`BUTTONMAP` do demoparser2): FIRE 1<<0,
+  JUMP 1<<1, DUCK 1<<2, W 1<<3, S 1<<4, USE 1<<5, A 1<<9, D 1<<10, M2 1<<11, RELOAD 1<<13, **Shift (andar) 1<<16**
+  (o demoparser chama de `WALK`; é o `IN_SPEED`), TAB 1<<33. Conferido na Mirage: W → velocidade para frente,
+  A → para a esquerda, Shift → ~70 u/s; em 13/13 tiros imprecisos havia W/A/S/D apertado no clique e em 9/11
+  counter-strafes aparecem A **e** D nos 300 ms antes do tiro. Jogador morto aparece com lixo (ex.: JUMP): filtre `alive`.
+  Vem `float64` quando há NaN — `parsing.buttons_to_keys` trata.
 - `round_end.total_rounds_played` é contado **diferente** entre versões de demo, e o aquecimento pode ter
   vários reinícios. `parsing._rounds` usa o **último** `round_freeze_end` de cada round como início e o
   primeiro `round_end` depois dele como fim. `winner` pode vir `2/3` ou `"T"/"CT"`.
@@ -347,8 +356,10 @@ do CS2 instalado no PC do usuário e o resto é nosso.
    do nome da malha (`PALETTE`).
 5. Formato `.cs2map` (zlib): `[u32 tamanho][header JSON][int16 xyz][u8 cor][u32 índices]`.
 
-**Partida (`playback.py`)**: frames a cada 2 ticks (32 Hz) × jogadores × 9 campos int16
-(`x, y, z, yaw·100, pitch·100, speed, hp, flags, weapon`); `flags` = vivo | CT<<1 | duck(0..15)<<2.
+**Partida (`playback.py`)**: frames a cada 2 ticks (32 Hz) × jogadores × 10 campos int16
+(`x, y, z, yaw·100, pitch·100, speed, hp, flags, weapon, keys`); `flags` = vivo | CT<<1 | duck(0..15)<<2;
+`keys` = **OR dos 2 ticks** do frame (um toque de 1 tick no counter-strafe não some).
+Cada erro leva `keys` tick a tick dos 48 ticks antes do tiro (`KEYS_WINDOW`, 750 ms, a janela do mini-gráfico).
 Dust2 24 rounds = 3,1 MB comprimido. `meta.json` traz rounds, kills, tiros, erros (todos os primeiros
 tiros dos jogadores analisados, com categoria/severidade/velocidade/limite) e velocidade máx. por arma.
 
@@ -364,6 +375,10 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
 - Placar "VOCÊ × ELES" calculado pelo lado do jogador em cada round; relógio 1:55; kill feed de 5 s.
 - Modo erros: `playMistake` → POV, volta 160 ticks, 0,5× e 0,25× nos últimos 40 ticks; pausa no tick do
   tiro e mostra o cartão. Teclado (E, ←/→) troca sem animação; mouse anima a câmera (450 ms).
+- **Teclas (CS-24):** overlay de teclado (W A S D, Shift, Ctrl, Espaço, M1, M2, R, E) do jogador da câmera, no canto
+  inferior direito (no celular, à esquerda acima do medidor, e some com o cartão aberto). Acende sem transição
+  (é dado do tick). O cartão do erro ganha faixas tick a tick das teclas alinhadas ao mini-gráfico de velocidade
+  (A/D em azul = counter-strafe visível) e a frase "No clique você ainda segurava D". Demo sem `buttons` → sem overlay.
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake` (usado nos testes automáticos e para depurar).
 
 **Limitações**: sem texturas (ver acima); jogadores são cápsulas (não usamos modelos da Valve);
