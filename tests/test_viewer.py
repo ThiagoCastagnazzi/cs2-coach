@@ -281,3 +281,26 @@ def test_ensure_map_do_comeco_ao_fim(tmp_path, monkeypatch):
     out = mg.ensure_map("de_teste", tmp_path / "maps", tmp_path / "tools", log=msgs.append)
     h, *_ = read_cs2map(out)
     assert out.exists() and h["triangles"] == 50 and msgs and "Mapa pronto" in msgs[-1]
+
+
+def test_pick_opponent_vitima_ou_mais_perto_da_mira():
+    from cs2coach.playback import pick_opponent
+    me = {"X": 0.0, "Y": 0.0, "Z": 0.0, "pitch": 0.0, "yaw": 0.0}          # olhando para +X
+    frente = {"player": "f", "X": 1000.0, "Y": 50.0, "Z": 0.0}             # ~3° da mira
+    lado = {"player": "l", "X": 0.0, "Y": 300.0, "Z": 0.0}                 # 90°: mais perto, mas fora da mira
+    assert pick_opponent(me, [lado, frente]) == "f"
+    assert pick_opponent(me, [lado]) is None                               # ninguém até 45°
+    assert pick_opponent(me, [lado, frente], victim="l") == "l"            # acertou alguém: é ele
+    # pitch positivo = olhando para baixo: inimigo embaixo ganha de um em cima
+    baixo = {"player": "b", "X": 500.0, "Y": 0.0, "Z": -300.0}
+    cima = {"player": "c", "X": 500.0, "Y": 0.0, "Z": 300.0}
+    assert pick_opponent({**me, "pitch": 30.0}, [cima, baixo]) == "b"
+
+
+def test_playback_erro_tem_adversario():
+    m = make_match()
+    t = m.ticks
+    m.ticks = t.assign(health=100, duck=0.0, weapon=pd.Categorical(["AK-47"] * len(t)))
+    meta, _ = build_playback(m, enrich_shots(m), analyze(m))
+    keys = [p["key"] for p in meta["players"]]
+    assert meta["mistakes"][0]["opp"] == keys.index("b")                   # o tiro acertou "b"

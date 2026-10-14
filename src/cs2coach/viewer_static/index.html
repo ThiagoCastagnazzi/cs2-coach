@@ -167,6 +167,16 @@ body.roster-off .roster { display: none; }
 body.keys-off .keys, body.speedo-off .speedo, body.xhair-off .crosshair, body.labels-off .labels { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .sheet.on, .modal.on { animation: none; } .toast { transition: opacity 180ms ease; } .toast.on { transform: translateX(-50%); } .sw .tr2::after { transition: none; } }
 
+/* visão do adversário (CS-37): moldura por cima da área que o renderer desenha */
+.pip { position: absolute; right: 12px; bottom: 176px; width: min(360px, 34vw); aspect-ratio: 16 / 9; z-index: 4; display: none; border-radius: 12px; box-shadow: 0 0 0 1px rgba(255,255,255,0.22), 0 12px 40px -8px rgba(0,0,0,0.7); pointer-events: none; }
+.pip.on { display: block; }
+.pip-x { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%); background: linear-gradient(#5cff8a, #5cff8a) center / 2px 100% no-repeat, linear-gradient(#5cff8a, #5cff8a) center / 100% 2px no-repeat; opacity: .8; }
+.pip-bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 10px; font-size: 12px; font-weight: 600; background: linear-gradient(rgba(0,0,0,0.6), transparent); border-radius: 12px 12px 0 0; }
+.pip-bar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pip-close { pointer-events: auto; width: 26px; height: 26px; border: 0; border-radius: 8px; background: rgba(0,0,0,0.35); cursor: pointer; font-size: 16px; line-height: 1; }
+body.panel-on .pip { transform: translateX(-372px); }
+@media (max-width: 760px) { .pip { right: 12px; left: auto; top: 54px; bottom: auto; width: 46vw; } body.panel-on .pip { transform: none; } }
+
 /* cartão do erro */
 .mcard { position: absolute; left: 12px; bottom: 92px; width: min(420px, calc(100% - 24px)); z-index: 6; padding: 16px; border-radius: 16px; display: none; }
 .mcard.on { display: block; animation: pop 200ms var(--ease-out); transform-origin: bottom left; }
@@ -302,7 +312,8 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       <div class="acts">
         <button class="btn primary press" id="mcNext" type="button">Próximo erro</button>
         <button class="btn press" id="mcAgain" type="button">Repetir</button>
-        <button class="btn press" id="mcOutside" type="button">Ver de fora</button>
+        <button class="btn press" id="mcOutside" type="button" title="Câmera de duelo: você e o adversário">Ver de fora</button>
+        <button class="btn press" id="mcPip" type="button" aria-pressed="false" title="Janela com a visão do adversário (V)">Visão do inimigo</button>
         <button class="btn press" id="mcClose" type="button">Continuar</button>
       </div>
     </div>
@@ -327,6 +338,11 @@ body.panel-on .killfeed { transform: translateX(-372px); }
         <div class="acts2"><button class="btn press" id="helpClose" type="button">Fechar <kbd>Esc</kbd></button></div></div>
     </div>
     <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
+
+    <div class="pip" id="pip" aria-label="Visão do adversário">
+      <div class="pip-x" aria-hidden="true"></div>
+      <div class="pip-bar"><span id="pipName">Visão do adversário</span><button class="pip-close press" id="pipClose" type="button" aria-label="Fechar a visão do adversário">×</button></div>
+    </div>
 
     <div class="keys glass" id="keys" aria-label="Teclas pressionadas" role="img">
       <div class="cap" id="keysCap">TECLAS</div>
@@ -372,7 +388,7 @@ body.panel-on .killfeed { transform: translateX(-372px); }
         <button type="button" data-rate="0.25">0,25×</button><button type="button" data-rate="0.5">0,5×</button><button type="button" data-rate="1" aria-pressed="true">1×</button><button type="button" data-rate="2">2×</button><button type="button" data-rate="4">4×</button>
       </div>
       <div class="seg-ctl" role="group" aria-label="Câmera" id="cams">
-        <button type="button" data-cam="pov" aria-pressed="true" title="Visão do jogador (C alterna)">Visão</button><button type="button" data-cam="third" title="3ª pessoa, atrás do ombro (C alterna)">3ª pessoa</button><button type="button" data-cam="free" title="Órbita em volta do jogador (C alterna)">Órbita</button><button type="button" data-cam="fly" title="Voo livre: WASD, E/Q sobe/desce, arrastar olha (C alterna)">Voo</button><button type="button" data-cam="top" title="De cima, seguindo o jogador (C alterna)">Cima</button><button type="button" data-cam="map" title="Mapa inteiro de cima (C alterna)">Mapa</button>
+        <button type="button" data-cam="pov" aria-pressed="true" title="Visão do jogador (C alterna)">Visão</button><button type="button" data-cam="third" title="3ª pessoa, atrás do ombro (C alterna)">3ª pessoa</button><button type="button" data-cam="duel" title="Duelo: você e o adversário de lado (C alterna)">Duelo</button><button type="button" data-cam="free" title="Órbita em volta do jogador (C alterna)">Órbita</button><button type="button" data-cam="fly" title="Voo livre: WASD, E/Q sobe/desce, arrastar olha (C alterna)">Voo</button><button type="button" data-cam="top" title="De cima, seguindo o jogador (C alterna)">Cima</button><button type="button" data-cam="map" title="Mapa inteiro de cima (C alterna)">Mapa</button>
       </div>
       <div class="seg-ctl"><button type="button" id="xray" aria-pressed="false" title="Ver jogadores através das paredes (X)">Raio-X</button><button type="button" id="nades" aria-pressed="true" title="Granadas, smokes e fogo (G)">Granadas</button></div>
       <span class="clock" id="tclock">0:00 / 0:00</span>
