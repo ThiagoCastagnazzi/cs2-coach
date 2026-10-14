@@ -163,6 +163,12 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   com as marcas "ele te viu / você viu / os dois se viram / seu tiro / tiro dele" e o tick atual.
 - Pular na linha do tempo cancela a troca automática de câmera agendada (CS-35), e ela não acontece durante a revisão
   de um duelo: antes, a troca de uma morte anterior disparava depois do pulo e mudava quem é "você".
+- **Fantasma do tiro certo (CS-46):** nos erros de movimento (em movimento, atirou cedo, parou devagar), o cartão diz
+  "Com counter-strafe a partir de quando você viu o adversário, você estaria preciso em X ms (Y ms antes do seu
+  clique). O adversário atirou em Z ms." e o mini-gráfico ganha a velocidade do fantasma (tracejada, azul) com a marca
+  de quando ficaria preciso. Nas câmeras de fora, um boneco azul translúcido (o agente do time, 40%) anda pelo caminho
+  simulado e para; some colado na câmera e na visão do próprio jogador. Botão "Fantasma" no cartão liga/desliga.
+  `mistakes[].ghost = {t0, from, x[], y[], z, v[], ok, opp_shot}` (posição/velocidade tick a tick desde `t0`).
 - O medidor de velocidade embaixo mostra a velocidade atual × o limite de precisão da arma na mão.
 
 ### O relatório 3D
@@ -273,6 +279,7 @@ cs2-coach/
 │   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
 │   ├── visibility.py       ← linha de visão: BVH dos triângulos do .cs2map + smoke (Fase 3)
 │   ├── coach.py            ← feedback de coach com a Claude API (Fase 5)
+│   ├── ghost.py            ← fantasma do counter-strafe: simula a parada (física do Source)
 │   ├── maptex.py           ← mapa com texturas (opcional) → maps/<mapa>.cs2tex
 │   ├── models.py           ← agentes do CS2 (glb enxuto com animações) → maps/models/<agente>.glb;
 │   │                         braços + armas de 1ª pessoa → maps/models/viewmodels/
@@ -813,6 +820,22 @@ uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): nump
 - Limitações: um jogador por chamada; o texto depende dos números do relatório (a Fase 3 ainda não filtra só duelos
   nas métricas da Fase 1); ainda não houve chamada real (não há chave nesta máquina): o formato foi conferido pela
   documentação do SDK 1.14 e pelos testes.
+
+**Fantasma do counter-strafe (`ghost.py`, CS-46).** `simulate_stop(vx, vy, v_máx, limite)` para tick a tick com a
+física do chão do Source: atrito `max(v, 80)·5,2/64` (como no `keys_estimate.py`) e depois a tecla oposta,
+`sv_accelerate` 5,5 × v_máx/64 por tick contra o movimento, soltando quando a velocidade cruza zero. `ghost_track`
+monta o caminho a partir da posição e da velocidade reais (módulo do `speed`, que vem do `velocity_X/Y`; a direção do
+deslocamento) e `playback.add_ghosts` escolhe o início: o tick em que o jogador viu o adversário (CS-45, até 2 s antes
+do clique); senão, nas paradas lentas, o último tick "correndo"; senão, 250 ms antes do clique.
+- **Calibração (Dust2, sem `buttons`):** nos 220 primeiros tiros COUNTER_STRAFE, simulando a partir do último tick
+  "correndo", o tick em que fica preciso bate com o real (`stop_ticks`) com erro ≤ 1 tick em **88%**, sem viés (erro
+  médio +0,01; mediana 4 × 4). 5,5 é o melhor valor (5,0: 88%, 6,0: 84%, 6,5: 83%). Os 9% fora pararam 2–4 ticks mais
+  rápido que a física permite e não são agachar, trocar de arma nem sair do chão — provavelmente o subtick do CS2.
+  Controle: as paradas PAROU_DEVAGAR batem com a simulação **sem** tecla oposta (mediana 9,5 × 10) e não com ela.
+  A velocidade pela diferença de posição sai 31 u/s abaixo do `speed` (atrasada meio tick); com ela a simulação parava
+  1 tick cedo (84%). Falta conferir numa demo com `buttons` (Mirage), como pede a task.
+- Dust2 (Pott3rzinho): os 27 erros de movimento ganham fantasma; com counter-strafe ele estaria preciso antes do clique
+  em todos (folga mediana 203 ms) e antes do tiro do adversário em 10 de 11.
 
 ---
 

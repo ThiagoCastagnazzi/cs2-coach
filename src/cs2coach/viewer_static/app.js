@@ -1093,6 +1093,52 @@ function playDuel(d) {
   seek(d.t0 - 64); setRate(1); setPlaying(true);
   if (panelOpen('duels')) renderDuels();
 }
+// ---- fantasma do tiro certo (CS-46): você parando com counter-strafe, simulado no Python (ghost.py)
+const GHOST_HEX = '#a9d4ff';
+let ghostOn = true, ghostObj = null;
+const _gsv = {};
+function ghostSentence(m) {
+  const g = m && m.ghost; if (!g || g.ok == null) return '';
+  const from = g.from === 'viu' ? 'de quando você viu o adversário' : g.from === 'parada' ? 'de quando você começou a parar' : 'de 250 ms antes do clique';
+  const okMs = msOf(g.ok - g.t0), click = msOf(m.t - g.t0), gap = click - okMs;
+  let t = `Com counter-strafe a partir ${from}, você estaria preciso em ${okMs} ms (${gap >= 0 ? `${gap} ms antes do seu clique` : `${-gap} ms depois do seu clique`}).`;
+  if (g.opp_shot != null) { const os = msOf(g.opp_shot - g.t0); t += os >= 0 ? ` O adversário atirou em ${os} ms.` : ` O adversário já tinha atirado ${-os} ms antes.`; }
+  return t;
+}
+$('mcGhostBtn').addEventListener('click', () => { ghostOn = !ghostOn; $('mcGhostBtn').setAttribute('aria-pressed', ghostOn); });
+function makeGhost(team) {
+  const grp = new THREE.Group(); let ag = null;
+  const src = agentSrc && agentSrc[team];
+  if (src) {
+    ag = makeAgent(src); grp.add(ag.inner);
+    for (const mt of ag.mats) { mt.transparent = true; mt.opacity = 0.4; mt.depthWrite = false; mt.color.set(GHOST_HEX); mt.emissive?.set('#1d3a5c'); }
+  } else {
+    const b = new THREE.Mesh(capsule, new THREE.MeshLambertMaterial({ color: GHOST_HEX, transparent: true, opacity: 0.35, depthWrite: false }));
+    b.position.y = 0.36; grp.add(b);
+  }
+  grp.visible = false; scene.add(grp);
+  return { grp, ag };
+}
+// no caminho simulado, virado para onde o jogador de verdade olhava; só nas câmeras de fora (na visão do próprio
+// jogador ele ficaria em volta da câmera)
+function paintGhost(dtAnim) {
+  const m = activeMistake, g = m && m.ghost;
+  const show = ghostOn && g && g.ok != null && !(cam === 'pov' && pov === m.p) && tick >= g.t0 && tick <= g.t0 + g.x.length - 1;
+  if (!show) { if (ghostObj) ghostObj.ct.grp.visible = ghostObj.t.grp.visible = false; return; }
+  ghostObj ||= { ct: makeGhost('ct'), t: makeGhost('t') };
+  const s = stateAt(m.p, tick, _gsv);
+  const k = Math.max(0, Math.min(g.x.length - 1, tick - g.t0)), i0 = Math.floor(k), i1 = Math.min(i0 + 1, g.x.length - 1), f = k - i0;
+  const x = g.x[i0] + (g.x[i1] - g.x[i0]) * f, y = g.y[i0] + (g.y[i1] - g.y[i0]) * f;
+  const gh = s.ct ? ghostObj.ct : ghostObj.t; (s.ct ? ghostObj.t : ghostObj.ct).grp.visible = false;
+  toV(x, y, g.z, gh.grp.position); gh.grp.rotation.y = s.yaw;
+  // colado na câmera (3ª pessoa logo atrás de onde ele teria parado) ele vira um borrão na tela: esconde
+  gh.grp.visible = camera.position.distanceTo(v1.copy(gh.grp.position).setY(gh.grp.position.y + 0.4)) > 0.8;
+  if (gh.ag) {
+    const wname = s.weapon >= 0 ? meta.weapons[s.weapon] : '';
+    poseAgent(gh.ag, s, (g.x[i1] - g.x[i0]) * 64, (g.y[i1] - g.y[i0]) * 64, (meta.weapon_kind || {})[wname] || 'rifle', dtAnim);
+  }
+}
+
 // ---- quem viu primeiro, reação, exposição e mira (CS-45): frase no cartão do erro e barrinha na câmera Duelo
 const duelOf = m => (m && m.duel != null && meta.duels ? meta.duels[m.duel] : null);
 const msOf = ticks => Math.round(ticks * 1000 / 64);
@@ -1182,6 +1228,8 @@ function showCard(m) {
   $('mcText').textContent = txt;
   const dd = duelOf(m);                                   // o duelo em que o tiro caiu (CS-45)
   $('mcDuel').hidden = !dd; if (dd) $('mcDuel').textContent = duelSentence(dd, m.p);
+  const gs = ghostSentence(m);                            // o fantasma do counter-strafe (CS-46)
+  $('mcGhost').hidden = !gs; $('mcGhost').textContent = gs; $('mcGhostBtn').hidden = !gs;
   drawSpark(m);
   drawKeyLanes(m);
   $('mcard').classList.add('on'); document.body.classList.add('card-on');
@@ -1201,6 +1249,12 @@ function drawSpark(m) {
   add('rect', { x: gut, y: pad, width: W - gut - pad, height: Math.max(0, Y(m.acc) - pad), fill: '#d03b3b', opacity: 0.1 });
   add('line', { x1: gut, x2: W - pad, y1: Y(m.acc), y2: Y(m.acc), stroke: '#b9b8b1', 'stroke-dasharray': '3 3' });
   if (pts.length) add('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(''), fill: 'none', stroke: '#3987e5', 'stroke-width': 2, 'stroke-linejoin': 'round' });
+  const g = m.ghost;                                      // fantasma (CS-46): velocidade simulada, tracejada
+  if (g) {
+    const gp = []; for (let t = Math.max(g.t0, m.t - 48); t <= m.t; t++) gp.push([t, g.v[Math.min(g.v.length - 1, t - g.t0)]]);
+    if (gp.length > 1) add('path', { d: gp.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(''), fill: 'none', stroke: GHOST_HEX, 'stroke-width': 1.6, 'stroke-dasharray': '4 3' });
+    if (g.ok != null && g.ok >= m.t - 48 && g.ok <= m.t) add('circle', { cx: X(g.ok), cy: Y(g.v[g.ok - g.t0]), r: 3.5, fill: GHOST_HEX, stroke: '#141518', 'stroke-width': 1.5 });
+  }
   add('circle', { cx: X(m.t), cy: Y(m.speed), r: 4, fill: SEV_HEX[m.sev], stroke: '#141518', 'stroke-width': 2 });
   if (m.keys) { const v = add('text', { x: gut - 6, y: pad + 8, fill: '#85847e', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'ui-monospace, monospace' }); v.textContent = 'u/s'; }
   const lb = add('text', { x: gut + 2, y: Y(m.acc) - 4, fill: '#b9b8b1', 'font-size': 10, 'font-family': 'ui-monospace, monospace' }); lb.textContent = `limite ${m.acc} u/s`;
@@ -1570,6 +1624,7 @@ function update() {
   vmOn = !!VM && cam === 'pov' && ps.present && ps.alive;
   if (vmOn) updateViewmodel(ps, dtAnim);
   paintDuelBar();
+  paintGhost(dtAnim);
   // HUD
   if (ps.present) paintKeys(pov, tick);
   if (ps.present) {
