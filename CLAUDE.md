@@ -163,6 +163,12 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   do jogador — ou na câmera em que você já estiver (CS-55): rever um erro ou duelo nunca troca a câmera; ela só muda pelos
   botões de baixo (e "Ver de fora"), e a Duelo fica com o adversário do erro/duelo. Na linha do tempo, uma faixa por duelo (verde = venceu, vermelho = perdeu, cinza = sem
   abate). Os duelos são calculados ao abrir (~15 s a mais) quando o mapa do CS2 existe; sem o mapa, o botão some.
+- **A lista acompanha a demo (CS-56):** com o painel aberto, cada linha (erro ou duelo) fica **esmaecida** quando já
+  passou, com a etiqueta **"agora"** (fundo azul) dentro da janela que o "rever" mostra (erro: 2,5 s antes do tiro até
+  0,5 s depois; duelo: 1 s antes até o fim) e **"próximo"** no seguinte; o selo do round atual (R3…) fica aceso. Nas
+  listas em ordem de tempo (Duelos, Imprecisos, Todos) a lista rola sozinha para deixar o "agora/próximo" a ~1/4 da
+  altura; "Para rever" (ordem de gravidade) só marca. Rolar a lista à mão (roda, dedo, clique, teclado) pausa a rolagem
+  automática por 4 s. O DOM só muda quando o round ou o "agora/próximo" muda (`paintListTime`, no laço de quadros).
 - **Duelo no cartão e na câmera Duelo (CS-45):** quando o erro cai num duelo (`mistakes[].duel` = índice em
   `meta.duels`), o cartão ganha a frase "Ele te viu N ms antes… Você reagiu em X ms e ficou exposto Y ms… Sua mira
   estava a Z° da cabeça dele (lateral, altura)". Com um duelo em foco (duelo clicado ou erro em duelo), em qualquer

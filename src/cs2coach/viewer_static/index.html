@@ -287,6 +287,16 @@ body.card-on .radar { display: none; }
 .row .s { font: 500 12px/1.25 var(--mono); color: var(--ink-2); text-align: right; white-space: nowrap; }
 .row .s i { display: block; font-style: normal; font: 500 11px system-ui, sans-serif; color: var(--critical-ink); }
 .row[aria-current="true"] { background: var(--raise-3); }
+/* a lista acompanha a demo (CS-56): já foi = esmaecido, agora = barra azul, próximo = etiqueta; selo do round atual aceso */
+.row.press { transition: transform 160ms var(--ease-out), background-color 160ms ease, color 160ms ease, opacity 200ms var(--ease-out); }
+.row.past { opacity: .45; }
+.row.now { background: rgba(57,135,229,.14); box-shadow: inset 2px 0 0 var(--accent); }
+.row .tag { flex-shrink: 0; font: 600 10px/1 system-ui, sans-serif; padding: 3px 6px; border-radius: 5px; }
+.row .tag:empty { display: none; }
+.row .tag.now { background: var(--accent); color: #fff; }
+.row .tag.next { color: #8fbcf2; box-shadow: inset 0 0 0 1px var(--accent); }
+.row .rnd.cur { color: var(--ink); background: var(--raise-3); box-shadow: inset 0 0 0 1px rgba(57,135,229,.7); }
+@media (prefers-reduced-motion: reduce) { .row.press { transition: none; } }
 .empty { padding: 24px; color: var(--ink-3); text-align: center; font-size: 13px; }
 
 /* barra inferior */
