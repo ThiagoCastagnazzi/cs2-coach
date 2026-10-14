@@ -1085,11 +1085,12 @@ function renderDuels() {
   }));
   if (!myDuels.length) list.append(mk('li', 'empty', 'Nenhum duelo com o inimigo à vista.'));
 }
-// volta 1 s antes de os dois se verem, na câmera Duelo (CS-37) com esse adversário, e toca em velocidade normal
+// volta 1 s antes de os dois se verem, na Visão do jogador analisado (CS-53: a câmera só muda pelos botões de baixo;
+// a Duelo continua com esse adversário se você escolher), e toca em velocidade normal
 function playDuel(d) {
   clearMistake(); activeDuel = d;
   if (innerWidth < 760) togglePanel(false);
-  setPov(focusIdx); setCam('duel', false);
+  setPov(focusIdx); setCam('pov', false);
   seek(d.t0 - 64); setRate(1); setPlaying(true);
   if (panelOpen('duels')) renderDuels();
 }
@@ -1173,22 +1174,23 @@ function duelContext() {
   return d ? [d, activeMistake.p] : null;
 }
 let dbarKey = '', dbarLo = 0, dbarHi = 1;
+// em qualquer câmera (CS-53), enquanto há um duelo em foco e o tempo está perto dele
 function paintDuelBar() {
-  const ctx = cam === 'duel' ? duelContext() : null;
-  $('dbar').hidden = !ctx; document.body.classList.toggle('dbar-on', !!ctx);
-  if (!ctx) { dbarKey = ''; return; }
+  const ctx = duelContext();
+  if (!ctx) { $('dbar').hidden = true; document.body.classList.remove('dbar-on'); dbarKey = ''; return; }
   const [d, me] = ctx, s = d.a === me ? 'a' : 'b', o = s === 'a' ? 'b' : 'a';
   const key = `${d.t0}|${d.a}|${d.b}|${me}`;
   if (key !== dbarKey) {
     dbarKey = key;
+    const nm = i => { const n = pname(i); return n.length > 14 ? n.slice(0, 13) + '…' : n; };
     let ev = [];
-    if (d[s + '_saw'] != null && d[s + '_saw'] === d[o + '_saw']) ev.push({ t: d[s + '_saw'], c: 'both', x: 'os dois se viram' });
+    if (d[s + '_saw'] != null && d[s + '_saw'] === d[o + '_saw']) ev.push({ t: d[s + '_saw'], c: 'both', x: 'se viram' });
     else {
-      if (d[o + '_saw'] != null) ev.push({ t: d[o + '_saw'], c: 'opp', x: 'ele te viu' });
-      if (d[s + '_saw'] != null) ev.push({ t: d[s + '_saw'], c: 'me', x: 'você viu' });
+      if (d[o + '_saw'] != null) ev.push({ t: d[o + '_saw'], c: 'opp', x: `${nm(d[o])} viu` });
+      if (d[s + '_saw'] != null) ev.push({ t: d[s + '_saw'], c: 'me', x: `${nm(d[s])} viu` });
     }
-    if (d[s + '_shot'] != null) ev.push({ t: d[s + '_shot'], c: 'me', x: 'seu tiro' });
-    if (d[o + '_shot'] != null) ev.push({ t: d[o + '_shot'], c: 'opp', x: 'tiro dele' });
+    if (d[s + '_shot'] != null) ev.push({ t: d[s + '_shot'], c: 'me', x: `${nm(d[s])} atirou` });
+    if (d[o + '_shot'] != null) ev.push({ t: d[o + '_shot'], c: 'opp', x: `${nm(d[o])} atirou` });
     ev.sort((p, q) => p.t - q.t);
     const ts = ev.map(e => e.t).concat([d.t0]);
     dbarLo = Math.min(...ts) - 24; dbarHi = Math.max(Math.max(...ts) + 24, dbarLo + 96);
@@ -1201,6 +1203,8 @@ function paintDuelBar() {
       k.append(mk('span', null, e.x)); track.append(k);
     });
   }
+  const near = tick >= dbarLo - 128 && tick <= dbarHi + 192;          // 2 s antes até 3 s depois
+  $('dbar').hidden = !near; document.body.classList.toggle('dbar-on', near);
   $('dbarHead').style.left = `${Math.max(0, Math.min(1, (tick - dbarLo) / (dbarHi - dbarLo))) * 100}%`;
 }
 myDuels.forEach(d => {
