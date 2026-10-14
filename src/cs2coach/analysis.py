@@ -7,6 +7,7 @@ relatórios (terminal / HTML / JSON) apenas apresentam.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -14,6 +15,7 @@ import pandas as pd
 
 from .config import DEFAULT_CONFIG, MS_PER_TICK, AnalysisConfig
 from .detectors import accuracy, movement
+from .detectors.duels import duel_stats
 from .detectors.movement import (ATIROU_CEDO, CATEGORIES, COUNTER_STRAFE, EM_MOVIMENTO,
                                  GOOD, INACCURATE, LABELS, NO_AR, PAROU_DEVAGAR)
 from .parsing import MatchData
@@ -180,11 +182,25 @@ def diagnostics(me: dict[str, Any], lobby: dict[str, Any], cfg: AnalysisConfig) 
     return sorted(out, key=lambda x: order[x["severity"]])
 
 
+def build_match_duels(match: MatchData, map_file: Path, cfg: AnalysisConfig = DEFAULT_CONFIG) -> pd.DataFrame:
+    """Tabela de duelos (`detectors/duels.py`) com a linha de visão da malha do mapa (`maps/<mapa>.cs2map`)."""
+    from .detectors.duels import build_duels
+    from .visibility import Visibility
+    smokes = match.effects[match.effects["type"] == "smoke"] if match.effects is not None else None
+    return build_duels(match.ticks, match.shots, match.deaths, match.rounds, Visibility.from_cs2map(map_file),
+                       smokes, cfg, hurts=match.hurts)
+
+
 def analyze(match: MatchData, cfg: AnalysisConfig = DEFAULT_CONFIG,
-            player_filter: str | None = None, with_scene: bool = False) -> dict[str, Any]:
-    """with_scene=True inclui os dados do mapa 3D / replay (chave "scene")."""
+            player_filter: str | None = None, with_scene: bool = False,
+            map_file: Path | None = None) -> dict[str, Any]:
+    """with_scene=True inclui os dados do mapa 3D / replay (chave "scene"). Com `map_file` (.cs2map), calcula os
+    duelos (CS-19): "duels" no topo (partida) e em cada jogador; sem ele, essas chaves vêm None."""
     shots = enrich_shots(match, cfg)
     lobby = player_stats(shots, cfg)
+    duels = None
+    if map_file is not None and Path(map_file).exists() and match.ticks is not None:
+        duels = build_match_duels(match, Path(map_file), cfg)
 
     players = match.players
     if player_filter:
@@ -206,6 +222,7 @@ def analyze(match: MatchData, cfg: AnalysisConfig = DEFAULT_CONFIG,
             "diagnostics": diagnostics(st, lobby, cfg),
             "weapons": weapon_breakdown(ps),
             "worst_moments": worst_moments(ps, cfg),
+            "duels": duel_stats(duels, p.player) if duels is not None else None,
         })
 
     scene = None
@@ -222,5 +239,6 @@ def analyze(match: MatchData, cfg: AnalysisConfig = DEFAULT_CONFIG,
         "labels": LABELS,
         "categories": CATEGORIES,
         "config": cfg.__dict__,
+        "duels": duel_stats(duels) if duels is not None else None,
         "players": results,
     }

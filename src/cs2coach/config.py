@@ -38,5 +38,19 @@ class AnalysisConfig:
     # com amostra pequena).
     min_samples: int = 8
 
+    # Duelos (CS-19, detectors/duels.py). Visão testada a cada N ticks entre inimigos vivos até X u (mais os ticks
+    # de dano/morte); o início do duelo é refinado de 2 em 2 ticks. Com 16, peeks de 4–8 ticks que matavam ficavam
+    # fora; com 8 (125 ms) a Dust2 de 24 rounds leva ~15 s.
+    duel_step_ticks: int = 8
+    # Perder a visão por mais que isso (1 s) encerra o duelo; buracos menores (peek curto, jiggle) não.
+    duel_gap_ticks: int = 64
+    # Pares mais longe que isso não são testados (o maior ângulo jogável da Dust2, Long A, tem ~3000 u).
+    duel_max_dist: float = 4500.0
+    # Campo de visão horizontal do CS2 (90°): "viu primeiro" = teve o outro dentro dele antes.
+    duel_fov_deg: float = 90.0
+    # Pós-round (round_end → próximo round): 7 s, o mp_round_restart_delay padrão. Exit frags acontecem aí; o freeze
+    # seguinte não (ninguém se mexe).
+    duel_post_round_ticks: int = 448
+
 
 DEFAULT_CONFIG = AnalysisConfig()
