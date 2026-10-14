@@ -87,12 +87,24 @@ def _image_bytes(src_dir: Path, img: dict, binbuf: bytes, js: dict, alpha: bool,
 
 
 def compact_glb(src: Path, dst: Path, meshes: tuple[str, ...] = THIRD_PERSON, tex_size: int = TEX_SIZE,
-                drop_channels: tuple[tuple[str, str], ...] = (("root_motion", "translation"),)) -> dict:
-    """glb do Source2Viewer → glb autocontido só com `meshes` (sufixo do nome do nó), cor e animações."""
+                drop_channels: tuple[tuple[str, str], ...] = (("root_motion", "translation"),),
+                rename: dict[int, str] | None = None, anims: dict[str, str] | None = None,
+                channel_ok=None) -> dict:
+    """glb do Source2Viewer → glb autocontido só com `meshes` (sufixo do nome do nó), cor e animações.
+
+    `rename` = {índice do nó: nome novo}; `anims` = {nome completo: nome novo} (só essas ficam; None = todas,
+    com o nome curto). `meshes` vazio = qualquer malha que não seja esqueleto vazio; `meshes=None` = nenhuma
+    malha (só nós + animações). `channel_ok(nome_do_nó, path)` filtra canais de animação.
+    """
     js, binbuf = _read(src)
     nodes = js["nodes"]
-    keep_node = [("mesh" in n and any(n.get("name", "").endswith("." + m) for m in meshes)) for n in nodes]
-    if not any(keep_node):
+    if meshes is None:
+        keep_node = [False] * len(nodes)
+    elif meshes:
+        keep_node = [("mesh" in n and any(n.get("name", "").endswith("." + m) for m in meshes)) for n in nodes]
+    else:
+        keep_node = [("mesh" in n and "empty_mesh_reference" not in n.get("name", "")) for n in nodes]
+    if meshes is not None and not any(keep_node):
         raise RuntimeError(f"Nenhuma malha {meshes} no glb.")
 
     out = {"asset": {"version": "2.0", "generator": "cs2coach"}, "scene": js.get("scene", 0), "scenes": js["scenes"],
@@ -160,6 +172,8 @@ def compact_glb(src: Path, dst: Path, meshes: tuple[str, ...] = THIRD_PERSON, te
     new_nodes = []
     for ni, n in enumerate(nodes):
         n = {k: v for k, v in n.items() if k not in ("mesh", "skin", "extras")}
+        if rename and ni in rename:
+            n["name"] = rename[ni]
         src_node = nodes[ni]
         if keep_node[ni]:
             m = js["meshes"][src_node["mesh"]]
@@ -195,9 +209,14 @@ def compact_glb(src: Path, dst: Path, meshes: tuple[str, ...] = THIRD_PERSON, te
     # (quaternion constante [-0,5, -0,5, -0,5, 0,5]); sem ela o agente fica deitado. Só a translação sai.
     dropped = {(i, path) for i, n in enumerate(nodes) for name, path in drop_channels if n.get("name") == name}
     for a in js.get("animations", []):
+        full = a.get("name", "")
+        if anims is not None and full not in anims:
+            continue
         chans, samplers, smap = [], [], {}
         for c in a["channels"]:
             if (c["target"].get("node"), c["target"].get("path")) in dropped:
+                continue
+            if channel_ok and not channel_ok(nodes[c["target"]["node"]].get("name", ""), c["target"].get("path")):
                 continue
             si = c["sampler"]
             if si not in smap:
@@ -207,7 +226,8 @@ def compact_glb(src: Path, dst: Path, meshes: tuple[str, ...] = THIRD_PERSON, te
                 smap[si] = len(samplers) - 1
             chans.append({"sampler": smap[si], "target": c["target"]})
         if chans:
-            out["animations"].append({"name": a.get("name", "").split("/")[-1], "channels": chans, "samplers": samplers})
+            out["animations"].append({"name": anims[full] if anims is not None else full.split("/")[-1],
+                                      "channels": chans, "samplers": samplers})
 
     for k in ("skins", "textures", "images", "materials", "animations"):
         if not out[k]:
@@ -247,3 +267,212 @@ def ensure_agents(models_dir: Path, tools_dir: Path, cs2: str | None = None, vrf
         log(f"Agente {agent} pronto: {info['triangles']:,} triângulos, {info['animations']} animações, "
             f"{info['bytes'] / 1e6:.1f} MB em {want[team]}")
     return want
+
+
+# --------------------------------------------------------------------------- arma na mão (CS-30)
+# Braços de 1ª pessoa vêm do próprio agente; as animações de 1ª pessoa (`animation/anims/viewmodel/...`) mexem
+# nos ossos dos braços E nos ossos da arma (esqueleto `animation/skeletons/weapons/<esq>.vnmskel`, com
+# `weapon`, `bolt`, `clip`...). A malha da arma (weapons/models/...) usa ossos com os mesmos nomes: renomeando os
+# dois lados para `<esq>__<osso>`, o navegador prende a arma no esqueleto certo dos braços.
+FIRST_PERSON = ("firstperson_default_gloves_arms", "firstperson_sleeves")
+CLIP_KINDS = ("idle", "shoot", "reload", "draw")
+_K = "knife/knife_{0}/weapon_knife_{0}"
+# nome da arma no tick (demoparser2) → (modelo em weapons/models/ sem extensão, pasta das animações de 1ª pessoa)
+VIEWMODELS: dict[str, tuple[str, str]] = {
+    "AK-47": ("ak47/weapon_rif_ak47", "rifle/rifle_ak"), "AUG": ("aug/weapon_rif_aug", "rifle/rifle_aug"),
+    "AWP": ("awp/weapon_snip_awp", "rifle/rifle_awp"), "PP-Bizon": ("bizon/weapon_smg_bizon", "rifle/rifle_bizon"),
+    "FAMAS": ("famas/weapon_rif_famas", "rifle/rifle_famas"), "G3SG1": ("g3sg1/weapon_snip_g3sg1", "rifle/rifle_g3sg1"),
+    "Galil AR": ("galilar/weapon_rif_galilar", "rifle/rifle_galilar"), "M249": ("m249/weapon_mach_m249", "rifle/rifle_m249"),
+    "M4A4": ("m4a4/weapon_rif_m4a4", "rifle/rifle_m4a4"),
+    "M4A1-S": ("m4a1_silencer/weapon_rif_m4a1_silencer", "rifle/_default_rifle"),
+    "MAC-10": ("mac10/weapon_smg_mac10", "rifle/rifle_mac10"), "MAG-7": ("mag7/weapon_shot_mag7", "rifle/rifle_mag7"),
+    "MP5-SD": ("mp5sd/weapon_smg_mp5sd", "rifle/rifle_mp5sd"), "MP7": ("mp7/weapon_smg_mp7", "rifle/rifle_mp7"),
+    "MP9": ("mp9/weapon_smg_mp9", "rifle/rifle_mp9"), "Negev": ("negev/weapon_mach_negev", "rifle/rifle_negev"),
+    "Nova": ("nova/weapon_shot_nova", "rifle/rifle_nova"), "P90": ("p90/weapon_smg_p90", "rifle/rifle_p90"),
+    "Sawed-Off": ("sawedoff/weapon_shot_sawedoff", "rifle/rifle_sawedoff"),
+    "SCAR-20": ("scar20/weapon_snip_scar20", "rifle/rifle_scar20"), "SG 553": ("sg556/weapon_rif_sg556", "rifle/rifle_sg556"),
+    "SSG 08": ("ssg08/weapon_snip_ssg08", "rifle/rifle_ssg08"), "UMP-45": ("ump45/weapon_smg_ump45", "rifle/rifle_ump45"),
+    "XM1014": ("xm1014/weapon_shot_xm1014", "rifle/rifle_xm1014"),
+    "CZ75-Auto": ("cz75a/weapon_pist_cz75a", "pistol/pistol_cz75a"),
+    "Desert Eagle": ("deagle/weapon_pist_deagle", "pistol/pistol_deagle"),
+    "Dual Berettas": ("elite/weapon_pist_elite", "pistol/pistol_elite"),
+    "Five-SeveN": ("fiveseven/weapon_pist_fiveseven", "pistol/pistol_fiveseven"),
+    "Glock-18": ("glock18/weapon_pist_glock18", "pistol/pistol_glock18"),
+    "P2000": ("hkp2000/weapon_pist_hkp2000", "pistol/pistol_hkp2000"), "P250": ("p250/weapon_pist_p250", "pistol/pistol_p250"),
+    "R8 Revolver": ("revolver/weapon_pist_revolver", "pistol/pistol_revolver"),
+    "Tec-9": ("tec9/weapon_pist_tec9", "pistol/pistol_tec9"), "Zeus x27": ("taser/weapon_pist_taser", "pistol/pistol_taser"),
+    "USP-S": ("usp_silencer/weapon_pist_usp_silencer", "pistol/_default_pistol"),
+    "C4 Explosive": ("c4/weapon_c4", "equipment/c4"),
+    "Smoke Grenade": ("grenade/smokegrenade/weapon_smokegrenade", "grenade/grenade_smokegrenade"),
+    "Flashbang": ("grenade/flashbang/weapon_flashbang", "grenade/grenade_flashbang"),
+    "High Explosive Grenade": ("grenade/hegrenade/weapon_hegrenade", "grenade/grenade_hegrenade"),
+    "Molotov": ("grenade/molotov/weapon_molotov", "grenade/grenade_molotov"),
+    "Incendiary Grenade": ("grenade/incendiary/weapon_incendiarygrenade", "grenade/grenade_incendiary"),
+    "Decoy Grenade": ("grenade/decoy/weapon_decoy", "grenade/_default_grenade"),
+    "knife": (_K.format("default_ct"), "knife/_default_knife"), "knife_t": (_K.format("default_t"), "knife/knife_default_t"),
+    "Bayonet": (_K.format("bayonet"), "knife/knife_bayonet"), "Bowie Knife": (_K.format("bowie"), "knife/knife_bowie"),
+    "Butterfly Knife": (_K.format("butterfly"), "knife/knife_butterfly"),
+    "Classic Knife": (_K.format("css"), "knife/knife_css"), "Falchion Knife": (_K.format("falchion"), "knife/knife_falchion"),
+    "Flip Knife": (_K.format("flip"), "knife/knife_flip"), "Gut Knife": (_K.format("gut"), "knife/knife_gut"),
+    "Huntsman Knife": (_K.format("tactical"), "knife/knife_tactical"), "Karambit": (_K.format("karambit"), "knife/knife_karambit"),
+    "Kukri Knife": (_K.format("kukri"), "knife/knife_kukri"), "M9 Bayonet": (_K.format("m9"), "knife/knife_m9"),
+    "Navaja Knife": (_K.format("navaja"), "knife/knife_navaja"), "Nomad Knife": (_K.format("outdoor"), "knife/knife_outdoor"),
+    "Paracord Knife": (_K.format("cord"), "knife/knife_cord"), "Shadow Daggers": (_K.format("push"), "knife/knife_push"),
+    "Skeleton Knife": (_K.format("skeleton"), "knife/knife_skeleton"),
+    "Stiletto Knife": (_K.format("stiletto"), "knife/knife_stiletto"),
+    "Survival Knife": (_K.format("canis"), "knife/knife_canis"), "Talon Knife": (_K.format("talon"), "knife/knife_talon"),
+    "Ursus Knife": (_K.format("ursus"), "knife/knife_ursus"),
+}
+_LEG_BONES = ("leg_", "ankle", "ball_", "foot", "toe", "knee", "thigh")
+
+
+def _fp_channel_ok(name: str, path: str) -> bool:
+    """Em 1ª pessoa só aparecem braços e arma: pernas e escala (sempre 1) ficam de fora (~metade do tamanho)."""
+    return path != "scale" and not any(b in name.lower() for b in _LEG_BONES)
+
+
+_CLIP_RULES = {   # (prefixos em ordem de preferência, palavras que excluem)
+    "idle": (("idle_", "idle1_"), ("idle2", "slide", "empty", "from_activity", "lgcy")),
+    "shoot": (("shoot1_", "light_miss1_", "throw_overhand_", "plant_"), ()),
+    "reload": (("reload_",), ("empty", "start", "end", "loop")),
+    "draw": (("draw_",), ("silenced", "lookat")),
+}
+
+
+def list_viewmodel_clips(vrf: Path, csgo: Path) -> list[str]:
+    """Nomes das animações de 1ª pessoa (arquivos .vnmclip_c do pak01, sem extensão). < 1 s."""
+    res = subprocess.run([str(vrf), "-i", str(csgo / "pak01_dir.vpk"), "-l", "-f", "animation/anims/viewmodel/"],
+                         capture_output=True, text=True, errors="replace")
+    out = []
+    for line in res.stdout.splitlines():
+        p = line.split(" CRC")[0].strip()
+        if p.endswith(".vnmclip_c"):
+            out.append(p[: -len(".vnmclip_c")])
+    return out
+
+
+def pick_clips(clips: list[str], folder: str) -> dict[str, str]:
+    """{idle, shoot, reload, draw} → nome completo, escolhendo dentro de `viewmodel/<folder>/`."""
+    base = f"animation/anims/viewmodel/{folder}/"
+    here = [c for c in clips if c.startswith(base) and "/" not in c[len(base):]]
+    out = {}
+    for kind, (prefixes, bad) in _CLIP_RULES.items():
+        for pre in prefixes:
+            cand = sorted((c for c in here if c[len(base):].startswith(pre) and not any(b in c[len(base):] for b in bad)),
+                          key=len)
+            if cand:
+                out[kind] = cand[0]
+                break
+    return out
+
+
+def _weapon_skeletons(js: dict) -> dict[int, str]:
+    """Nó → nome do esqueleto de arma (`ak47`, `galil`...) para todos os descendentes de cada raiz de esqueleto."""
+    out: dict[int, str] = {}
+    for n in js["nodes"]:
+        name = n.get("name", "")
+        if name.startswith("animation/skeletons/weapons/") and name.endswith(".vnmskel"):
+            skel = name[len("animation/skeletons/weapons/"): -len(".vnmskel")]
+            stack = list(n.get("children", []))
+            while stack:
+                c = stack.pop()
+                out[c] = skel
+                stack += js["nodes"][c].get("children", [])
+    return out
+
+
+def _clip_skeleton(js: dict, clip_full: str, owner: dict[int, str]) -> str | None:
+    for a in js.get("animations", []):
+        if a.get("name") == clip_full:
+            hits = [owner[c["target"]["node"]] for c in a["channels"] if c["target"]["node"] in owner]
+            return max(set(hits), key=hits.count) if hits else None
+    return None
+
+
+def export_model(vrf: Path, csgo: Path, vmdl: str, out_dir: Path, anims: list[str] | None = None) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    glb = out_dir / (Path(vmdl).stem + ".glb")
+    cmd = [str(vrf), "-i", str(csgo / "pak01_dir.vpk"), "--vpk_filepath", vmdl, "-o", str(glb),
+           "--gltf_export_format", "glb", "--gltf_export_materials"]
+    if anims:
+        cmd += ["--gltf_export_animations", "--gltf_animation_list", ",".join(anims)]
+    cmd.append("-d")
+    res = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    if res.returncode != 0 or not glb.exists():
+        raise RuntimeError(f"Source2Viewer falhou em {vmdl} ({res.returncode}): {res.stdout[-600:]}{res.stderr[-600:]}")
+    return glb
+
+
+def ensure_viewmodels(weapons, models_dir: Path, tools_dir: Path, cs2: str | None = None, vrf: str | None = None,
+                      force: bool = False, log=print) -> dict:
+    """Braços de 1ª pessoa de cada time + a malha de cada arma de `weapons` (nomes do tick).
+
+    Saída: {"ct": {"arms": glb, "weapons": {nome: {"glb", "anims", "clips": {idle, shoot, reload, draw},
+    "skeleton"}}}, "t": ...}. Cache em `models_dir/viewmodels/`: `<agente>_arms.glb` (só malha, sem animação) +
+    `<agente>_arms.json`, `<agente>/<modelo>.glb` (só as 4 animações daquela arma; mesma hierarquia de nós, então as
+    trilhas casam pelo nome) e `weapons/<modelo>.glb` (malha da arma).
+    """
+    vm_dir = models_dir / "viewmodels"
+    wanted = [w for w in dict.fromkeys(weapons) if w in VIEWMODELS]
+    state = {}
+
+    def tools():
+        if not state:
+            csgo = find_cs2_csgo_dir(cs2)
+            if not csgo:
+                raise FileNotFoundError("Não achei o CS2 instalado.")
+            state["csgo"], state["exe"] = csgo, ensure_vrf(tools_dir, vrf, log)
+        return state["exe"], state["csgo"]
+
+    result = {}
+    for team, agent in AGENTS.items():
+        arms, info_path = vm_dir / f"{agent}_arms.glb", vm_dir / f"{agent}_arms.json"
+        if force or not arms.exists() or not info_path.exists():
+            exe, csgo = tools()
+            clips = list_viewmodel_clips(exe, csgo)
+            per_weapon = {w: pick_clips(clips, folder) for w, (_, folder) in VIEWMODELS.items()}
+            names = sorted({c for d in per_weapon.values() for c in d.values()})
+            log(f"Exportando os braços de 1ª pessoa de {agent} ({len(names)} animações)…")
+            with tempfile.TemporaryDirectory() as td:
+                raw = export_model(exe, csgo, f"agents/models/{agent}/{agent}.vmdl_c", Path(td), names)
+                js, _ = _read(raw)
+                owner = _weapon_skeletons(js)
+                rename = {i: f"{skel}__{js['nodes'][i].get('name', '')}" for i, skel in owner.items()}
+                short = {c: c.split("/")[-1] for c in names}
+                compact_glb(raw, arms, meshes=FIRST_PERSON, drop_channels=(), rename=rename, anims={})
+                info = {}
+                for w, d in per_weapon.items():
+                    if not d.get("idle"):
+                        continue
+                    model = Path(VIEWMODELS[w][0]).name
+                    anim_glb = vm_dir / agent / f"{model}.glb"
+                    if not anim_glb.exists() or force:
+                        compact_glb(raw, anim_glb, meshes=None, drop_channels=(), rename=rename,
+                                    anims={v: short[v] for v in d.values()}, channel_ok=_fp_channel_ok)
+                    info[w] = {"clips": {k: short[v] for k, v in d.items()},
+                               "skeleton": _clip_skeleton(js, d["idle"], owner)}
+            info_path.write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+        result[team] = {"arms": arms, "weapons": {}}
+        for w in wanted:
+            if w not in info:
+                continue
+            model, _ = VIEWMODELS[w]
+            skel = info[w]["skeleton"]
+            glb = vm_dir / "weapons" / f"{Path(model).name}.glb"
+            if force or not glb.exists():
+                exe, csgo = tools()
+                with tempfile.TemporaryDirectory() as td:
+                    # sem --gltf_export_animations o Source2Viewer não exporta o esqueleto (skin) da arma;
+                    # pede só a "dropped" (curta) e descarta depois
+                    raw = export_model(exe, csgo, f"weapons/models/{model}.vmdl_c", Path(td), ["dropped"])
+                    js, _ = _read(raw)
+                    mesh_names = [n.get("name", "") for n in js["nodes"] if "mesh" in n]
+                    pick = "body_hd" if any(n.endswith(".body_hd") for n in mesh_names) else ""
+                    joints = {j for s in js.get("skins", []) for j in s["joints"]}
+                    rename = {j: f"{skel}__{js['nodes'][j].get('name', '')}" for j in joints} if skel else None
+                    compact_glb(raw, glb, meshes=(pick,) if pick else (), drop_channels=(), rename=rename, anims={})
+                log(f"Arma {w}: {glb.name}")
+            result[team]["weapons"][w] = {"glb": glb, "anims": vm_dir / agent / f"{Path(model).name}.glb",
+                                          "clips": info[w]["clips"], "skeleton": skel}
+    return result

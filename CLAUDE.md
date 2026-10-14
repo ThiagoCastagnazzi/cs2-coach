@@ -95,6 +95,9 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
 - **Jogadores com o modelo do CS2:** na 1ª vez, o `cs2coach view` extrai do seu CS2 os agentes padrão (SAS para CT,
   Phoenix para TR) para `maps\models\` (~6 s, ~11 MB cada), já animados: parado, andando, correndo e agachado
   nas 4 direções, com a pose de rifle, pistola ou faca conforme a arma na mão. `--no-agents` volta às cápsulas.
+- **Arma na mão:** na visão do jogador aparecem os braços e a arma do CS2 (a do tick), com saque na troca, tiro em
+  cada disparo e recarga quando ele aperta R. Na 1ª vez extrai os braços de cada time (~10 s) e as armas que aparecem
+  na demo (~1 s cada) para `maps\modelsiewmodels\`. `--no-viewmodel` desliga.
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `1` visão do jogador · `2` câmera livre · `3` de cima · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
@@ -210,7 +213,8 @@ cs2-coach/
 │   ├── replay.py           ← dados do mapa 3D e do replay do relatório (binário compacto)
 │   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
 │   ├── maptex.py           ← mapa com texturas (opcional) → maps/<mapa>.cs2tex
-│   ├── models.py           ← agentes do CS2 (glb enxuto com animações) → maps/models/<agente>.glb
+│   ├── models.py           ← agentes do CS2 (glb enxuto com animações) → maps/models/<agente>.glb;
+│   │                         braços + armas de 1ª pessoa → maps/models/viewmodels/
 │   ├── playback.py         ← partida inteira em frames (todos os jogadores) para o visualizador
 │   ├── viewer.py           ← servidor local (127.0.0.1) do visualizador
 │   ├── viewer_static/      ← index.html + app.js do visualizador (three.js)
@@ -530,6 +534,28 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   ao chão; flash/HE = esfera que estoura em ~0,3 s. Com `prefers-reduced-motion` a nuvem/fogo aparecem sem crescer.
 - Câmera "de cima" faz `lookAt` no alvo a cada frame (antes só a câmera livre orientava a vista, e entrar direto
   em `?cam=top` deixava a câmera olhando para o horizonte).
+- **Arma na mão (CS-30, `models.ensure_viewmodels` + `app.js`):**
+  - Braços: do próprio agente (`firstperson_default_gloves_arms` + `firstperson_sleeves`). As animações de 1ª pessoa
+    ficam em `animation/anims/viewmodel/<tipo>/<pasta>/*.vnmclip_c` (674 clipes; `-l -f` lista em < 1 s). `pick_clips`
+    escolhe `idle`/`shoot` (`shoot1_`, `light_miss1_` na faca, `throw_overhand_` na granada, `plant_` na C4)/`reload`/
+    `draw` de cada pasta; `VIEWMODELS` liga o nome da arma no tick → modelo em `weapons/models/` + pasta (M4A1-S e USP-S
+    usam `_default_rifle`/`_default_pistol`).
+  - Uma exportação do agente por time com os 225 clipes de todas as armas (~10 s) → `<agente>_arms.glb` (só malha,
+    ~1 MB) + `<agente>/<modelo>.glb` por arma (só nós + as 4 animações, sem pernas nem escala: 0,3–1,6 MB). Carregar
+    tudo junto dava 61 MB por time.
+  - O clipe mexe nos ossos dos braços **e** no esqueleto da arma (`animation/skeletons/weapons/<esq>.vnmskel`:
+    `weapon`, `weapon_offset`, `bolt`, `clip`...). Os dois lados são renomeados para `<esq>__<osso>` e o navegador
+    liga a malha da arma (glb da arma, que só sai com esqueleto se pedir `--gltf_export_animations`) nesses ossos.
+  - Espaço de 1ª pessoa: metros, **olho na origem**, frente +Z, cima +Y, direita −X. O osso `weapon` fica parado na
+    origem: no jogo a arma vai presa na mão por um attachment que não vem no glTF. Aqui:
+    `T(weapon) = hand_R · R · ag1_hand_r⁻¹ · weapon`, com R = Rz(180°) para armas de fogo/granadas/C4 e uma rotação
+    própria para facas (lâmina no eixo X do modelo). As duas foram achadas testando as 24 rotações de eixo e pontuando
+    cano/lâmina para frente, arma em pé e mão esquerda perto (AK, Glock, AWP e M4A1-S; 9 facas).
+  - Cena própria (`vmScene`, câmera de 68° = `viewmodel_fov` do CS2) desenhada depois do mapa com `clearDepth`,
+    então a arma nunca atravessa parede. Só na câmera "Visão", com o jogador vivo. Carregada sob demanda na troca de
+    arma; o servidor lê esses arquivos do disco quando o navegador pede (`Path` em `files`).
+  - Animação no relógio da demo: `draw` na troca (se estiver tocando; pausado entra direto no `idle`), `shoot` nos
+    `meta.shots` do jogador, `reload` na borda de subida do R (`keys`).
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
   (three r170), mapeados no importmap do `index.html`.
@@ -538,6 +564,8 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
 (segunda textura pintada por vértice), normal map e detalhes não entram; alguns decals de sujeira com
 transparência aparecem como manchas escuras ao pé das paredes; os agentes são sempre o padrão do time (SAS/Phoenix),
 não seguram arma em 3ª pessoa, não pulam (não há "no ar" nos frames) e o tronco não gira separado das pernas;
+na arma na mão a mão esquerda pode ficar a 6–17 cm da arma (a rotação da mão é uma só por tipo), facadas e
+arremessos de granada não animam (só tiros de arma de fogo estão em `meta.shots`) e não há mira de AWP;
 cores por nome de malha (Nuke: telhados de metal saem cor de telha porque o nome tem "roof"); no Ancient a copa
 das árvores esconde boa parte do mapa na câmera de cima;
 a interpolação é linear entre frames de 2 ticks. Granadas: o fogo é um disco no ponto do `inferno_startburn`

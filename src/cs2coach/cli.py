@@ -129,6 +129,17 @@ def _get_agents(args) -> dict | None:
         return None
 
 
+def _get_viewmodels(match, args) -> dict | None:
+    from .models import ensure_viewmodels
+    weapons = [str(w) for w in getattr(match.ticks["weapon"], "cat", None).categories]         if hasattr(match.ticks["weapon"], "cat") else sorted(match.ticks["weapon"].dropna().astype(str).unique())
+    try:
+        return ensure_viewmodels(weapons, MAPS_DIR / "models", TOOLS_DIR, cs2=getattr(args, "cs2", None),
+                                 log=lambda m: console.print(f"[dim]{m}[/]"))
+    except Exception as e:  # noqa: BLE001 — sem a arma na mão o resto funciona
+        console.print(f"[yellow]Não consegui extrair a arma na mão ({e}).[/]")
+        return None
+
+
 def cmd_map(args: argparse.Namespace) -> None:
     for name in args.maps:
         path = _get_map(name, args)
@@ -150,9 +161,10 @@ def cmd_view(args: argparse.Namespace) -> None:
     if tex_file and not tex_file.exists():
         tex_file = None   # não gera sozinho (é pesado): `cs2coach map --textures <mapa>`
     agents = None if args.no_agents else _get_agents(args)
+    viewmodels = None if (args.no_agents or args.no_viewmodel or not agents) else _get_viewmodels(match, args)
     with console.status("Preparando o visualizador..."):
         try:
-            files = prepare(match, _default_player(args), map_file, tex_file, agents)
+            files = prepare(match, _default_player(args), map_file, tex_file, agents, viewmodels)
         except ValueError as e:
             console.print(f"[red]{e}[/]")
             sys.exit(1)
@@ -189,6 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--no-map", action="store_true", help="não extrai o mapa 3D (usa a nuvem de pontos)")
     v.add_argument("--no-textures", action="store_true", help="usa o mapa sem texturas mesmo se existir o .cs2tex")
     v.add_argument("--no-agents", action="store_true", help="jogadores como cápsulas (sem os modelos do CS2)")
+    v.add_argument("--no-viewmodel", action="store_true", help="sem a arma na mão na visão do jogador")
     v.set_defaults(func=cmd_view)
 
     mp = sub.add_parser("map", help="extrai o mapa 3D do seu CS2 (ex.: cs2coach map de_dust2 de_mirage)")
