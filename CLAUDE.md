@@ -21,7 +21,7 @@ e o roadmap. **Mantenha-o atualizado a cada fase entregue.**
 | 2 | Crosshair placement + spray control | ⏳ próxima |
 | 3 | Visibilidade, duelos e peeks (aberturas de pixel, wide swing, jiggle) | 🚧 linha de visão (CS-7) e duelos (CS-19) prontos |
 | 4 | Sensibilidade + benchmark com demos de pro + modelo de chance de vencer duelo | 🔜 |
-| 5 | Coach com LLM + download automático das demos + histórico multi-partida | 🔜 |
+| 5 | Coach com LLM + download automático das demos + histórico multi-partida | 🚧 coach com a Claude API pronto (CS-10) |
 
 ---
 
@@ -52,6 +52,7 @@ cs2coach players demos\partida.dem                 :: lista nicks e SteamIDs
 cs2coach analyze demos\partida.dem -p "seu nick"    :: analisa só você
 cs2coach analyze demos\partida.dem --json --open    :: todos os jogadores + JSON + abre o HTML
 cs2coach analyze                                    :: usa a demo mais recente de demos\
+cs2coach coach demos\partida.dem -p "seu nick"      :: análise + feedback do coach (Claude API)
 ```
 
 | Opção | O que faz |
@@ -66,6 +67,16 @@ cs2coach analyze                                    :: usa a demo mais recente d
 | `--no-duels` | não calcula os duelos (eles somam ~15 s e precisam do mapa extraído do CS2; sem o mapa, o relatório sai sem eles) |
 | `--cs2` | pasta `game/csgo` do CS2, se não for achada sozinha (para extrair o mapa dos duelos) |
 | `-q, --quiet` | não imprime o relatório no terminal |
+
+### Coach com a Claude API (`cs2coach coach`)
+Igual ao `analyze` (mesmas opções) e, no fim, pede à Claude API um feedback de coach para **um** jogador (`-p` ou
+`jogador.txt`): resumo, 3 prioridades (por que importam, os números desta partida, exercícios e os `demo_gototick`
+para rever) e um plano de treino. Sai no terminal, numa seção "Coach" no topo dos detalhes do HTML e no JSON (`coach`).
+- **Chave:** crie em console.anthropic.com e defina antes de rodar: `set ANTHROPIC_API_KEY=sk-ant-...` (cmd) ou
+  `$env:ANTHROPIC_API_KEY="sk-ant-..."` (PowerShell). Nunca vai para arquivo. Sem ela, o relatório sai normal e o
+  comando avisa e termina com erro.
+- Cada chamada é cobrada na sua conta da Claude API (modelo `claude-opus-5-5`). Precisa do pacote `anthropic`
+  (`setup.bat` ou `pip install -e ".[dev]"` de novo).
 
 ### Onde conseguir demos
 - **Premier/Competitivo (Valve):** no CS2, *Assistir → Suas partidas → baixar*. A demo fica em
@@ -250,6 +261,7 @@ cs2-coach/
 │   ├── replay.py           ← dados do mapa 3D e do replay do relatório (binário compacto)
 │   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
 │   ├── visibility.py       ← linha de visão: BVH dos triângulos do .cs2map + smoke (Fase 3)
+│   ├── coach.py            ← feedback de coach com a Claude API (Fase 5)
 │   ├── maptex.py           ← mapa com texturas (opcional) → maps/<mapa>.cs2tex
 │   ├── models.py           ← agentes do CS2 (glb enxuto com animações) → maps/models/<agente>.glb;
 │   │                         braços + armas de 1ª pessoa → maps/models/viewmodels/
@@ -756,6 +768,31 @@ uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): nump
 
 ---
 
+## Fase 5: coach (como funciona)
+
+**`coach.py` (CS-10).** `coach(report, player, client=None)` → dicionário com `resumo`, `prioridades` (cada uma:
+`titulo`, `por_que`, `evidencia`, `exercicios`, `rever` = `[{comando, o_que_olhar}]`), `plano_de_treino`, mais
+`player`, `nick` e `model`. O CLI põe isso em `report["coach"]` (chave nova; ausente sem o coach).
+- **O que vai para a API** (`build_payload`): mapa, rounds, nick, time, `stats`, diagnósticos, armas, momentos para
+  rever (com o comando) e duelos do jogador, mais o `lobby`. **Sem SteamID e sem caminho de arquivo.** JSON com
+  `sort_keys` (a mesma partida gera o mesmo pedido).
+- **Chamada:** `client.beta.messages.create` com `claude-opus-5-5`, `output_config = {effort: "high", format:
+  json_schema}` (`SCHEMA`: a resposta sempre valida) e `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`:
+  se o modelo recusar por política, o servidor tenta outro na mesma chamada). Thinking adaptativo (padrão do modelo).
+  `effort` alto porque a análise cruza números com o lobby; o padrão do modelo é `medium`.
+- **Defesas:** `stop_reason` `refusal`/`max_tokens` e JSON inválido viram `CoachError` com mensagem em português;
+  comandos em `rever` que não estão nos momentos enviados são descartados (o modelo não inventa tick); erros do SDK
+  (sem chave, chave inválida, limite, rede) viram mensagens em português (`explain_api_error`).
+- **HTML:** card "Coach" no topo de `.p-detail` do jogador do coach, com os componentes do relatório (`card`,
+  `section-title`, `<code>` dos comandos); texto da API escapado pelo Jinja; títulos longos quebram (`overflow-wrap`).
+- **Testes** (`tests/test_coach.py`): um `FakeClient` com o mesmo `beta.messages.create` (nada sai para a rede) confere
+  o pedido (modelo, schema, effort, fallback, sem SteamID), a resposta, as falhas, o filtro de tick, o HTML e a CLI.
+- Limitações: um jogador por chamada; o texto depende dos números do relatório (a Fase 3 ainda não filtra só duelos
+  nas métricas da Fase 1); ainda não houve chamada real (não há chave nesta máquina): o formato foi conferido pela
+  documentação do SDK 1.14 e pelos testes.
+
+---
+
 ## Roadmap detalhado
 
 ### Fase 2: crosshair placement + spray
@@ -789,7 +826,8 @@ uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): nump
   quais erros custam mais duelos para aquele jogador.
 
 ### Fase 5: coach + automação
-- LLM (Claude API) recebe o JSON do relatório e escreve o feedback de coach + plano de treino.
+- ~~LLM (Claude API) recebe o JSON do relatório e escreve o feedback de coach + plano de treino.~~ ✅ `coach.py` (CS-10,
+  em "Fase 5: coach (como funciona)").
 - Download automático (share codes + Steam API / Game Coordinator) e histórico entre partidas
   (SQLite/Parquet) para mostrar evolução.
 - Interface: FastAPI + front (ou Streamlit) no lugar do HTML estático.
