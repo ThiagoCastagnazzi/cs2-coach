@@ -544,7 +544,75 @@ meta.players.forEach((pl, i) => {
   const o = mk('option', null, (pl.focus ? '★ ' : '') + pl.name); o.value = i; $('povSel').append(o);
 });
 $('povSel').value = pov;
-$('povSel').addEventListener('change', e => { pov = +e.target.value; if (cam !== 'pov') frameCamera(false); });
+$('povSel').addEventListener('change', e => setPov(+e.target.value));
+/** Troca o jogador da câmera (sem animação: vem de clique na lista, seletor ou tecla). */
+function setPov(i) {
+  if (i == null || i < 0 || i >= P) return;
+  pov = i; $('povSel').value = i;
+  if (cam !== 'pov') frameCamera(false);
+  paintRoster(true);
+}
+
+// ------------------------------------------------------------------ lista de jogadores (CS-33)
+// 1–5 = TR, 6–0 = CT (como o espectador do CS2), na ordem do placar; o lado vem do tick atual.
+const killsSorted = [...meta.kills].sort((a, b) => a.t - b.t);
+const rosterRows = meta.players.map((pl, i) => {
+  const b = mk('button', 'rrow press' + (pl.focus ? ' focus' : '')); b.type = 'button';
+  const kb = mk('kbd'), nm = mk('span', 'nm', pl.name), wp = mk('span', 'wp'), hp = mk('span', 'hp num'), kd = mk('span', 'kd num'), bar = mk('i', 'hpbar');
+  nm.title = pl.name;
+  b.append(kb, nm, wp, kd, hp, bar);
+  b.addEventListener('click', () => setPov(i));
+  return { i, b, kb, wp, hp, kd, bar, last: '' };
+});
+let slots = [], slotKey = '';                       // slots[k] = índice do jogador na tecla k (0 = tecla 1)
+function paintRoster(force = false) {
+  const T = [], CT = [];
+  for (const pl of players) { const s = pl.s; if (s.present) (s.ct ? CT : T).push(pl.i); }
+  const key = T.join(',') + '|' + CT.join(',');
+  if (key !== slotKey) {
+    slotKey = key;
+    slots = [...T.slice(0, 5), ...Array(Math.max(0, 5 - T.length)).fill(-1), ...CT.slice(0, 5)];
+    $('rgT').replaceChildren($('rgT').firstElementChild, ...T.map(i => rosterRows[i].b));
+    $('rgCT').replaceChildren($('rgCT').firstElementChild, ...CT.map(i => rosterRows[i].b));
+    for (const r of rosterRows) { const k = slots.indexOf(r.i); r.kb.textContent = k < 0 ? '' : String((k + 1) % 10); }
+    force = true;
+  }
+  const kills = new Int16Array(P), deaths = new Int16Array(P);
+  for (const k of killsSorted) { if (k.t > tick) break; if (k.a >= 0 && k.a !== k.v) kills[k.a]++; if (k.v >= 0) deaths[k.v]++; }
+  let aT = 0, aCT = 0;
+  for (const r of rosterRows) {
+    const s = players[r.i].s;
+    if (!s.present) continue;
+    const alive = s.alive && s.hp > 0;
+    if (alive) s.ct ? aCT++ : aT++;
+    const w = alive && s.weapon >= 0 ? meta.weapons[s.weapon] : '';
+    const sig = `${s.ct}|${alive}|${s.hp}|${w}|${kills[r.i]}|${deaths[r.i]}|${r.i === pov}`;
+    if (sig === r.last && !force) continue;
+    r.last = sig;
+    r.b.className = 'rrow press ' + (s.ct ? 'ct' : 't') + (alive ? '' : ' dead') + (players[r.i].focus ? ' focus' : '');
+    r.b.setAttribute('aria-current', r.i === pov);
+    r.wp.textContent = w;
+    r.hp.textContent = alive ? String(s.hp) : 'morto';
+    r.kd.textContent = `${kills[r.i]}/${deaths[r.i]}`; r.kd.title = `${kills[r.i]} abates, ${deaths[r.i]} mortes`;
+    r.bar.style.transform = `scaleX(${Math.max(0, Math.min(1, s.hp / 100))})`;
+    r.b.setAttribute('aria-label', `${meta.players[r.i].name}, ${alive ? s.hp + ' de vida' : 'morto'}${w ? ', ' + w : ''}`);
+  }
+  $('rcT').textContent = `${aT} vivos`; $('rcCT').textContent = `${aCT} vivos`;
+}
+/** Q/R: anterior/próximo jogador vivo na ordem das teclas. */
+function cyclePov(dir) {
+  const order = slots.filter(i => i >= 0);
+  if (!order.length) return;
+  let k = order.indexOf(pov);
+  for (let n = 0; n < order.length; n++) {
+    k = (k + dir + order.length) % order.length;
+    const s = players[order[k]].s;
+    if (s.present && s.alive) return setPov(order[k]);
+  }
+}
+let rosterOn = !matchMedia('(max-width: 760px)').matches;
+function setRoster(v) { rosterOn = v; document.body.classList.toggle('roster-off', !v); document.body.classList.toggle('roster-on', v); }
+setRoster(rosterOn);
 
 // ------------------------------------------------------------------ rounds / placar
 function roundAt(t) {
@@ -603,6 +671,7 @@ $('prevRound').addEventListener('click', () => { clearMistake(); const k = round
 $('nextRound').addEventListener('click', () => { clearMistake(); const k = roundIndex(tick); seek(rounds[Math.min(rounds.length - 1, k + 1)].start); });
 function setRate(r) { rate = r; document.querySelectorAll('#rates button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === r)); }
 document.querySelectorAll('#rates button').forEach(b => b.addEventListener('click', () => setRate(+b.dataset.rate)));
+const CAMS = ['pov', 'free', 'top'];
 function setCam(c, animate = true) {
   cam = c; document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === c));
   document.body.classList.toggle('pov', c === 'pov');
@@ -675,14 +744,14 @@ const PRE = 160;                    // começa 2,5 s antes do tiro
 function playMistake(m, { via = 'pointer' } = {}) {
   activeMistake = m; mistakeReached = false; hideCard();
   if (innerWidth < 760) togglePanel(false);            // no celular o painel cobriria o replay
-  pov = m.p; $('povSel').value = pov;
+  setPov(m.p);
   setCam('pov', false);
   seek(m.t - PRE); setRate(0.5); setPlaying(true);
   if (panel.classList.contains('on')) renderList();
   roundBtns.forEach((b, k) => b.setAttribute('aria-current', rounds[k].n === m.round));
 }
 function clearMistake() { activeMistake = null; hideCard(); }
-function hideCard() { $('mcard').classList.remove('on'); }
+function hideCard() { $('mcard').classList.remove('on'); document.body.classList.remove('card-on'); }
 function showCard(m) {
   const sev = $('mcSev'); sev.className = 'sev ' + m.sev; sev.textContent = m.label;
   $('mcTitle').textContent = `Round ${m.round} · ${m.weapon} · ${m.hit ? `acertou ${m.dmg}${m.hs ? ' (HS)' : ''}` : 'errou'}`;
@@ -700,7 +769,7 @@ function showCard(m) {
   $('mcText').textContent = txt;
   drawSpark(m);
   drawKeyLanes(m);
-  $('mcard').classList.add('on');
+  $('mcard').classList.add('on'); document.body.classList.add('card-on');
 }
 // mini-gráfico: velocidade nos 750 ms antes do tiro vs limite de precisão
 // GUT = margem esquerda dos rótulos das faixas de teclas (mesmo eixo X nos dois gráficos)
@@ -769,7 +838,7 @@ $('mcClose').addEventListener('click', () => { hideCard(); setRate(1); setPlayin
 
 // ------------------------------------------------------------------ teclado (nunca anima)
 addEventListener('keydown', e => {
-  if (e.target.closest('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest?.('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key;
   if (k === ' ') { e.preventDefault(); $('play').click(); }
   else if (k === 'ArrowLeft') { e.preventDefault(); seek(tick - (e.shiftKey ? STEP : 320)); }
@@ -777,7 +846,11 @@ addEventListener('keydown', e => {
   else if (k === '[') $('prevRound').click();
   else if (k === ']') $('nextRound').click();
   else if (k === 'e' || k === 'E') nextMistake(e.shiftKey ? -1 : 1, 'keyboard');
-  else if (k === '1') setCam('pov', false); else if (k === '2') setCam('free', false); else if (k === '3') setCam('top', false);
+  else if (/^[0-9]$/.test(k)) setPov(slots[(+k + 9) % 10]);            // 1–5 TR, 6–0 CT
+  else if (k === 'q' || k === 'Q') cyclePov(-1);
+  else if (k === 'r' || k === 'R') cyclePov(1);
+  else if (k === 'c' || k === 'C') setCam(CAMS[(CAMS.indexOf(cam) + (e.shiftKey ? CAMS.length - 1 : 1)) % CAMS.length], false);
+  else if (k === 'l' || k === 'L') setRoster(!rosterOn);       // Tab fica para navegar com o teclado
   else if (k === 'x' || k === 'X') setXray(!xray);
   else if (k === 'g' || k === 'G') setNades(!showNades);
   else if (k === 'Escape') { hideCard(); togglePanel(false); }
@@ -900,6 +973,7 @@ function update() {
       return row;
     }));
   }
+  paintRoster();
   // timeline
   $('prog').style.transform = `scaleX(${(tick - T0) / (T1 - T0)})`;
   $('head').style.left = pct(tick) + '%';
@@ -942,7 +1016,7 @@ function loop(now) {
 
 // gancho para testes automáticos e para depurar no console
 window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine,
-  grenades: nades, effects, setNades };
+  grenades: nades, effects, setNades, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
 
 setCam(cam, false);
 $('loading').remove();
