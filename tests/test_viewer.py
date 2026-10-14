@@ -128,3 +128,76 @@ def test_playback_sem_teclas():
     assert meta["has_keys"] is False and meta["mistakes"][0]["keys"] is None
     data = np.frombuffer(zlib.decompress(frames), "<i2").reshape(meta["frames"], len(meta["players"]), FIELDS)
     assert (data[:, :, meta["fields"].index("keys")] == MISSING).all()
+
+
+def _raw_grenades():
+    """Saída sintética do parse_grenades: uma smoke que voa 10 ticks e fica parada; o mesmo id de
+    entidade reaparece depois como flash (reuso de id); e a granada na mão (sem posição)."""
+    rows = []
+    for t in range(100, 160):                         # smoke de "a": voa até o tick 110, depois fica parada
+        x = 100.0 + 10 * min(t, 110) - 1000
+        rows.append(("CSmokeGrenadeProjectile", 7, x, 0.0, 50.0, t, 11, "A"))
+    for t in range(400, 420):                         # mesmo id 7, outro lançamento (flash de "b")
+        rows.append(("CFlashbangProjectile", 7, 0.0, 5.0 * (t - 400), 80.0, t, 22, "B"))
+    rows.append(("CSmokeGrenade", 3, np.nan, np.nan, np.nan, 100, 11, "A"))
+    return pd.DataFrame(rows, columns=["grenade_type", "grenade_entity_id", "x", "y", "z", "tick", "steamid", "name"])
+
+
+def _grenade_events():
+    ev = lambda rows: pd.DataFrame(rows, columns=["tick", "entityid", "x", "y", "z", "user_steamid", "user_name"])
+    return {
+        "smokegrenade_detonate": ev([(115, 7, 100.0, 0.0, 50.0, "11", "A"), (500, 9, 0.0, 0.0, 0.0, "11", "A")]),
+        "smokegrenade_expired": ev([(115 + 1411, 7, 100.0, 0.0, 50.0, "11", "A"),
+                                    (99999, 9, 0.0, 0.0, 0.0, "11", "A")]),    # id 9 reutilizado bem depois
+        "inferno_startburn": ev([(200, 30, 1.0, 2.0, 3.0, "22", "B")]),
+        "inferno_expire": ev([(649, 30, 1.0, 2.0, 3.0, "22", "B")]),
+        "flashbang_detonate": ev([(419, 7, 0.0, 95.0, 80.0, "22", "B")]),
+        "round_start": pd.DataFrame({"tick": [0, 900]}),
+    }
+
+
+def test_build_grenades_separa_lancamentos_e_corta_trajetoria():
+    from cs2coach.parsing import build_grenades
+    ticks = pd.DataFrame({"tick": [100, 400], "player": ["11", "22"], "team": [2, 3]})
+    g, paths, fx = build_grenades(_raw_grenades(), _grenade_events(), ticks)
+    assert list(g["type"]) == ["smoke", "flash"]                # id 7 reutilizado = 2 lançamentos
+    smoke = g.iloc[0]
+    assert (smoke.start, smoke.end, smoke.player, smoke.team) == (100, 110, "11", 2)   # cortada ao parar
+    assert paths[paths["id"] == smoke.id]["tick"].max() == 110
+    assert g.iloc[1].team == 3 and g.iloc[1].end == 419
+    s = fx[fx["type"] == "smoke"].reset_index(drop=True)
+    assert s.loc[0, "end"] == 115 + 1411
+    assert s.loc[1, "end"] == 900                               # sem expired válido: some no reinício do round
+    f = fx[fx["type"] == "fire"].iloc[0]
+    assert (f.start, f.end, f.player) == (200, 649, "22")
+    fl = fx[fx["type"] == "flash"].iloc[0]
+    assert fl.start == fl.end == 419
+
+
+def test_build_grenades_demo_sem_granadas():
+    from cs2coach.parsing import build_grenades
+    g, paths, fx = build_grenades(pd.DataFrame(), {})
+    assert g.empty and paths.empty and fx.empty
+
+
+def test_playback_granadas_no_meta():
+    from cs2coach.parsing import build_grenades
+    m = make_match()
+    t = m.ticks
+    m.ticks = t.assign(health=100, duck=0.0, weapon=pd.Categorical(["AK-47"] * len(t)))
+    m.rounds = pd.DataFrame([{"round": 1, "start": 100, "end": 590, "winner": 2}])
+    raw = _raw_grenades().assign(steamid=lambda d: d["steamid"].map({11: "a", 22: "b"}))
+    m.grenades, m.grenade_paths, m.effects = build_grenades(raw, _grenade_events(), m.ticks)
+    meta, _ = build_playback(m, enrich_shots(m), analyze(m))
+    sm, fl = meta["grenades"]
+    pk = [p["key"] for p in meta["players"]]
+    assert sm["type"] == "smoke" and sm["p"] == pk.index("a") and sm["team"] == 2
+    assert (sm["t0"], sm["t1"]) == (100, 110)
+    pts = np.array(sm["path"]).reshape(-1, 3)
+    assert len(pts) == (110 - 100) // meta["step"] + 1        # um ponto a cada STEP ticks
+    assert pts[0].tolist() == [100 * 10 + 100 - 1000, 0, 50] and pts[-1, 0] == 100 + 1100 - 1000
+    fpts = np.array(fl["path"]).reshape(-1, 3)
+    assert fl["t1"] == 419 and fpts[-1].tolist() == [0, 95, 80]   # o último ponto é o do estouro (tick ímpar)
+    types = sorted({e["type"] for e in meta["effects"]})
+    assert types == ["fire", "flash", "smoke"]
+    assert all(set(e) == {"type", "t0", "t1", "x", "y", "z", "p"} for e in meta["effects"])

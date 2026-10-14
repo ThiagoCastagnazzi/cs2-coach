@@ -31,6 +31,18 @@ def buttons_to_keys(buttons) -> np.ndarray:
     return out
 
 
+# Granadas (CS-13). Classe do projétil no parse_grenades → tipo curto. Molotov e incendiária
+# usam a mesma classe de projétil no CS2.
+PROJECTILE_TYPES = {"CSmokeGrenadeProjectile": "smoke", "CFlashbangProjectile": "flash",
+                    "CHEGrenadeProjectile": "he", "CMolotovProjectile": "molotov",
+                    "CDecoyProjectile": "decoy"}
+# Duração quando o evento de fim não aparece (o round acabou antes). Medido na demo de teste:
+# smokegrenade_detonate → _expired = 1411 ticks (~22 s, já com o fade); inferno = 449 ticks (~7 s).
+SMOKE_TICKS = 1411
+INFERNO_TICKS = 449
+GRENADE_EVENTS = ["smokegrenade_detonate", "smokegrenade_expired", "inferno_startburn", "inferno_expire",
+                  "inferno_extinguish", "flashbang_detonate", "hegrenade_detonate"]
+
 GUN_HURT_EXCLUDE = {"inferno", "hegrenade", "molotov", "incgrenade", "flashbang",
                     "smokegrenade", "decoy", "world", "planted_c4", "knife", "taser"}
 
@@ -50,6 +62,11 @@ class MatchData:
             tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck (0..1), weapon,
             keys (uint16, bits na ordem de KEY_NAMES; só existe se a demo tiver `buttons`)
     rounds: um round por linha: round, start (fim do freeze), end, winner (2=T, 3=CT)
+    grenades:      um lançamento por linha: id, type (smoke/flash/he/molotov/decoy), player, team,
+                   start (saiu da mão), end (último tick em que o projétil se moveu = pousou/estourou)
+    grenade_paths: trajetória: id, tick, X, Y, Z (de start a end, tick a tick)
+    effects:       nuvens e estouros: type (smoke/fire/flash/he), start, end, X, Y, Z, player
+                   (flash e he: start = end = tick do estouro)
     """
 
     map_name: str
@@ -61,6 +78,9 @@ class MatchData:
     meta: dict = field(default_factory=dict)
     ticks: pd.DataFrame | None = None
     rounds: pd.DataFrame | None = None
+    grenades: pd.DataFrame | None = None
+    grenade_paths: pd.DataFrame | None = None
+    effects: pd.DataFrame | None = None
 
 
 def _player_key(steamid, name) -> str:
@@ -91,7 +111,8 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
 
     # Uma única passada pela demo para os três eventos (parse_event 3x lê a demo 3x).
     events = dict(parser.parse_events(
-        ["weapon_fire", "player_hurt", "player_death", "round_start", "round_freeze_end", "round_end"],
+        ["weapon_fire", "player_hurt", "player_death", "round_start", "round_freeze_end", "round_end"]
+        + GRENADE_EVENTS,
         player=["velocity_X", "velocity_Y", "is_scoped", "is_airborne", "ducking", "team_num"],
         other=["total_rounds_played", "is_warmup_period"],
     ))
@@ -166,6 +187,13 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
 
     rounds = _rounds(events)
 
+    try:
+        raw_gren = parser.parse_grenades()
+    except Exception:  # demo antiga/corrompida: segue sem granadas
+        raw_gren = pd.DataFrame()
+    grenades, grenade_paths, effects = build_grenades(
+        raw_gren, {k: no_warmup(events[k]) for k in GRENADE_EVENTS + ["round_start"] if k in events}, ticks)
+
     players = (
         shots.groupby("player")
         .agg(name=("name", "last"), team=("team", "last"), shots=("tick", "size"))
@@ -183,7 +211,93 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
         meta={"file": path.name, "server": header.get("server_name", "")},
         ticks=ticks,
         rounds=rounds,
+        grenades=grenades,
+        grenade_paths=grenade_paths,
+        effects=effects,
     )
+
+
+def build_grenades(raw: pd.DataFrame, events: dict, ticks: pd.DataFrame | None = None):
+    """Saída do `parse_grenades` + eventos de granada → (grenades, grenade_paths, effects).
+
+    - O `parse_grenades` traz uma linha por tick e por entidade, inclusive a granada na mão
+      (sem posição). Só os projéteis (`*Projectile`) interessam.
+    - O id de entidade é reutilizado ao longo da partida: um buraco de > 1 tick (ou troca de classe)
+      começa um lançamento novo.
+    - A smoke continua existindo parada enquanto a fumaça dura: a trajetória é cortada no último tick
+      em que o projétil se moveu (> 0,5 u). Na demo de teste isso fica 1–15 ticks antes do detonate.
+    - O time de quem jogou vem de `ticks` no tick do lançamento (o time troca no intervalo).
+    """
+    g_cols = ["id", "type", "player", "team", "start", "end"]
+    p_cols = ["id", "tick", "X", "Y", "Z"]
+    e_cols = ["type", "start", "end", "X", "Y", "Z", "player"]
+    grenades, paths = pd.DataFrame(columns=g_cols), pd.DataFrame(columns=p_cols)
+
+    if raw is not None and not raw.empty:
+        g = raw[raw["grenade_type"].isin(PROJECTILE_TYPES.keys())].dropna(subset=["x", "y", "z"])
+        g = g.sort_values(["grenade_entity_id", "tick"]).reset_index(drop=True)
+    else:
+        g = pd.DataFrame()
+    if not g.empty:
+        new = ((g["grenade_entity_id"].diff() != 0) | (g["tick"].diff() != 1)
+               | (g["grenade_type"] != g["grenade_type"].shift()))
+        g["throw"] = new.cumsum() - 1
+        xyz = g[["x", "y", "z"]].to_numpy(np.float64)
+        step = np.r_[np.inf, np.linalg.norm(np.diff(xyz, axis=0), axis=1)]
+        moved = (step > 0.5) & ~new.to_numpy()        # 1º tick de cada lançamento não conta como movimento
+        g["moved"] = moved
+        start = g.groupby("throw")["tick"].min()
+        last_move = g[g["moved"]].groupby("throw")["tick"].max()
+        end = last_move.reindex(start.index).fillna(start).astype(int)
+        first = g.groupby("throw").first()
+        grenades = pd.DataFrame({
+            "id": start.index.astype(int),
+            "type": first["grenade_type"].map(PROJECTILE_TYPES).to_numpy(),
+            "player": _keys(first["steamid"], first["name"]).to_numpy(),
+            "start": start.to_numpy().astype(int),
+            "end": end.to_numpy(),
+        })
+        g = g[g["tick"] <= g["throw"].map(end)]
+        paths = pd.DataFrame({"id": g["throw"].astype(int), "tick": g["tick"].astype(int),
+                              "X": g["x"].astype("float32"), "Y": g["y"].astype("float32"),
+                              "Z": g["z"].astype("float32")}).reset_index(drop=True)
+        if ticks is not None and not ticks.empty:
+            tm = ticks[["tick", "player", "team"]].rename(columns={"tick": "start"})
+            grenades = grenades.merge(tm.drop_duplicates(["start", "player"]), on=["start", "player"], how="left")
+        grenades["team"] = grenades.get("team", pd.Series(0, index=grenades.index)).fillna(0).astype(int)
+        grenades = grenades[g_cols].sort_values("start").reset_index(drop=True)
+
+    # ---- efeitos (eventos)
+    rs = events.get("round_start")
+    restarts = np.sort(rs["tick"].to_numpy()) if rs is not None and not rs.empty else np.array([], int)
+
+    def pair(start_ev, end_evs, kind, default_len):
+        st = events.get(start_ev)
+        if st is None or st.empty:
+            return []
+        en = [events[e][["tick", "entityid"]] for e in end_evs if events.get(e) is not None and not events[e].empty]
+        en = pd.concat(en).sort_values("tick") if en else pd.DataFrame(columns=["tick", "entityid"])
+        rows = []
+        for r in st.sort_values("tick").itertuples(index=False):
+            # o id de entidade é reutilizado: só vale um fim dentro da duração normal (+ 1 s de folga)
+            m = en[(en["entityid"] == r.entityid) & (en["tick"] >= r.tick) & (en["tick"] <= r.tick + default_len + 64)]
+            if len(m):
+                end = int(m["tick"].iloc[0])
+            else:   # sem fim: some no reinício do round seguinte
+                nxt = restarts[restarts > r.tick]
+                end = int(min(r.tick + default_len, nxt[0] if len(nxt) else r.tick + default_len))
+            rows.append((kind, int(r.tick), end, r.x, r.y, r.z, _player_key(r.user_steamid, r.user_name)))
+        return rows
+
+    rows = pair("smokegrenade_detonate", ["smokegrenade_expired"], "smoke", SMOKE_TICKS)
+    rows += pair("inferno_startburn", ["inferno_expire", "inferno_extinguish"], "fire", INFERNO_TICKS)
+    for ev, kind in (("flashbang_detonate", "flash"), ("hegrenade_detonate", "he")):
+        d = events.get(ev)
+        if d is not None and not d.empty:
+            rows += [(kind, int(r.tick), int(r.tick), r.x, r.y, r.z, _player_key(r.user_steamid, r.user_name))
+                     for r in d.itertuples(index=False)]
+    effects = pd.DataFrame(rows, columns=e_cols).sort_values(["start", "type"]).reset_index(drop=True)
+    return grenades, paths, effects
 
 
 def _rounds(events: dict) -> pd.DataFrame:

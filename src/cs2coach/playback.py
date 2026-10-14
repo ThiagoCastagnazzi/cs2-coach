@@ -5,7 +5,8 @@ FIELDS valores na ordem de `FIELD_NAMES`. Ausente = -32768.
 `keys` = teclas apertadas (bits na ordem de parsing.KEY_NAMES), OR dos STEP ticks do frame
 para não perder um toque de 1 tick (o counter-strafe dura 2 a 4 ticks).
 
-meta.json: jogadores, rounds, kills, tiros, erros (primeiros tiros classificados), armas.
+meta.json: jogadores, rounds, kills, tiros, erros (primeiros tiros classificados), armas,
+granadas (trajetória a cada STEP ticks + o ponto final) e efeitos (smoke, fogo, flash, HE).
 """
 
 from __future__ import annotations
@@ -121,6 +122,8 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
             "keys": keys_before(r.player, int(r.tick)),
         })
 
+    grenades, effects = grenade_events(match, t0, pidx)
+
     rounds = [] if match.rounds is None else [
         {"n": int(r.round), "start": int(r.start), "end": int(r.end), "winner": int(r.winner)}
         for r in match.rounds.itertuples(index=False)]
@@ -140,5 +143,35 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
         "mistakes": mistakes, "categories": CATEGORIES, "labels": LABELS,
         "inaccurate": sorted(INACCURATE),
         "has_keys": has_keys, "key_names": KEY_NAMES, "keys_window": KEYS_WINDOW,
+        "grenades": grenades, "effects": effects,
     }
     return meta, frames
+
+
+def grenade_events(match, t0: int, pidx: dict) -> tuple[list, list]:
+    """Granadas e efeitos para o meta.json.
+
+    grenades: {type, p, team, t0, t1, path}; path = [x, y, z, ...] em u inteiras, um ponto a cada STEP
+              ticks a partir de t0 e o último ponto exatamente em t1 (onde pousou/estourou).
+    effects:  {type, t0, t1, x, y, z, p}.
+    """
+    out_g, out_e = [], []
+    g, paths = match.grenades, match.grenade_paths
+    if g is not None and not g.empty and paths is not None and not paths.empty:
+        by_id = {k: d for k, d in paths.sort_values("tick").groupby("id")}
+        for r in g[g["end"] >= t0].itertuples(index=False):
+            d = by_id.get(r.id)
+            if d is None or d.empty:
+                continue
+            rel = d["tick"].to_numpy() - int(r.start)
+            keep = (rel % STEP == 0) | (d["tick"].to_numpy() == int(r.end))
+            pts = np.round(d.loc[keep, ["X", "Y", "Z"]].to_numpy(np.float64)).astype(int)
+            out_g.append({"type": r.type, "p": pidx.get(r.player, -1), "team": int(r.team),
+                          "t0": int(r.start), "t1": int(r.end), "path": pts.ravel().tolist()})
+    e = match.effects
+    if e is not None and not e.empty:
+        for r in e[e["end"] >= t0].itertuples(index=False):
+            out_e.append({"type": r.type, "t0": int(r.start), "t1": int(r.end),
+                          "x": round(float(r.X)), "y": round(float(r.Y)), "z": round(float(r.Z)),
+                          "p": pidx.get(r.player, -1)})
+    return out_g, out_e
