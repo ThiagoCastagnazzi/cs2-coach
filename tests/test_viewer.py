@@ -150,6 +150,21 @@ def test_playback_frames_e_eventos():
     assert meta["shots"] == [[300, a, [p["key"] for p in meta["players"]].index("b"), 1]]   # tiro → vítima, cabeça (CS-60/61)
 
 
+def test_playback_zoom_no_flags():
+    """Scope (CS-62): o nível de zoom vai nos bits 6–7 do flags, sem mexer em vivo/CT/agachado."""
+    m = make_match()
+    t = m.ticks
+    zoom = np.where((t["player"] == "a") & (t["tick"] >= 200), 2, 0).astype("int8")
+    m.ticks = t.assign(health=100, duck=0.0, weapon=pd.Categorical(["AWP"] * len(t)), zoom=zoom)
+    meta, frames = build_playback(m, enrich_shots(m), analyze(m))
+    data = np.frombuffer(zlib.decompress(frames), "<i2").reshape(meta["frames"], len(meta["players"]), FIELDS)
+    a = [p["key"] for p in meta["players"]].index("a")
+    fl = meta["fields"].index("flags")
+    f = lambda tick: (tick - meta["tick0"]) // meta["step"]
+    assert (data[f(250), a, fl] >> 6) & 3 == 2 and data[f(250), a, fl] & 1 == 1
+    assert (data[f(150), a, fl] >> 6) & 3 == 0
+
+
 def test_buttons_to_keys_mapeia_bits_do_demoparser():
     from cs2coach.parsing import KEY_NAMES, buttons_to_keys
     bit = {n: 1 << i for i, n in enumerate(KEY_NAMES)}

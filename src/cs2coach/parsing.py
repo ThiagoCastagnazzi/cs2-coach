@@ -173,7 +173,8 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
     props = ["X", "Y", "Z", "pitch", "yaw", "velocity_X", "velocity_Y",
              "is_alive", "team_num", "health", "duck_amount", "active_weapon_name"]
     # para estimar as teclas quando a demo não grava `buttons` (FACEIT): queda/pulo, agachar pedido, aperto de pulo
-    extra = ["buttons", "velocity_Z", "is_airborne", DESIRES_DUCK, JUMP_PRESS]
+    extra = ["buttons", "velocity_Z", "is_airborne", DESIRES_DUCK, JUMP_PRESS,
+             "is_scoped", "zoom_lvl"]                     # scope na visão do jogador (CS-62)
     try:
         tk = parser.parse_ticks(props + extra)
     except Exception:  # demo antiga/sem alguma prop: segue sem as teclas
@@ -191,6 +192,7 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
         "duck": (tk["duck_amount"] if "duck_amount" in tk else 0.0).fillna(0).astype("float32"),
         "weapon": tk["active_weapon_name"].astype("category"),
         **({"keys": keys} if keys is not None else {}),
+        **({"zoom": _zoom(tk)} if "is_scoped" in tk else {}),
     }).sort_values(["player", "tick"]).reset_index(drop=True)
     speeds = ticks[["tick", "player", "speed"]]
 
@@ -231,6 +233,14 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
 
 DESIRES_DUCK = "CCSPlayerPawn.CCSPlayer_MovementServices.m_bDesiresDuck"
 JUMP_PRESS = "CCSPlayerPawn.CCSPlayer_MovementServices.m_nLastActualJumpPressTick"
+
+
+def _zoom(tk: pd.DataFrame) -> np.ndarray:
+    """Nível de zoom por tick (CS-62): 0 = sem mirar, 1/2 = `zoom_lvl` (AWP/SSG têm 2; AUG/SG 553 só 1, sem
+    `zoom_lvl` → 1)."""
+    scoped = tk["is_scoped"].fillna(False).astype(bool).to_numpy()
+    lvl = tk["zoom_lvl"].fillna(1).to_numpy() if "zoom_lvl" in tk else np.ones(len(tk))
+    return np.where(scoped, np.clip(lvl, 1, 2), 0).astype("int8")
 
 
 def _ticks_keys(tk: pd.DataFrame, weapon_fire: pd.DataFrame | None) -> tuple[np.ndarray | None, str | None]:

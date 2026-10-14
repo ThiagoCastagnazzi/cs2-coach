@@ -191,6 +191,7 @@ function stateAt(p, t, out) {
   const ok1 = fl1 !== MISSING && (fl1 & 1) === (fl0 & 1) && raw(f1, p, FX.x) !== MISSING;
   const L = k => ok1 ? raw(f0, p, k) + (raw(f1, p, k) - raw(f0, p, k)) * a : raw(f0, p, k);
   out.present = true; out.alive = alive0; out.ct = ((fl0 >> 1) & 1) === 1; out.duck = ((fl0 >> 2) & 15) / 15;
+  out.zoom = (fl0 >> 6) & 3;                             // nível de zoom da luneta (CS-62)
   out.x = L(FX.x); out.y = L(FX.y); out.z = L(FX.z); out.speed = L(FX.speed); out.hp = raw(f0, p, FX.hp);
   let y0 = raw(f0, p, FX.yaw100) / 100, y1 = ok1 ? raw(f1, p, FX.yaw100) / 100 : y0, dy = y1 - y0;
   if (dy > 180) dy -= 360; if (dy < -180) dy += 360;
@@ -752,7 +753,7 @@ function applySetting(key) {
     document.querySelectorAll('#vmSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(v)));
   }
   else if (key === 'fov') {
-    camera.fov = vfovOf(+v); camera.updateProjectionMatrix();
+    camera.fov = vfovOf(+v); camera.updateProjectionMatrix(); scopeKey = 'fov';   // com scope, o laço volta o zoom
     $('fovIn').value = v; $('fovOut').textContent = `${v}°`;
   }
 }
@@ -1858,7 +1859,8 @@ function update() {
     if (o !== pipIdx) { pipIdx = o; $('pipName').textContent = o >= 0 ? `Visão de ${meta.players[o].name}` : 'Sem adversário à vista'; }
   }
   // arma na mão (só na visão do jogador, vivo)
-  vmOn = !!VM && cam === 'pov' && ps.present && ps.alive;
+  const zf = scopeFov(ps); paintScope(zf);
+  vmOn = !!VM && cam === 'pov' && ps.present && ps.alive && !zf;
   if (vmOn) updateViewmodel(ps, dtAnim);
   paintDuelBar();
   paintListTime();
@@ -1945,6 +1947,22 @@ function paintShots() {
   for (const a of [impP, impC, impK]) { a.clearUpdateRanges(); a.addUpdateRange(0, m * a.itemSize); a.needsUpdate = true; }
 }
 
+// scope (CS-62): FOV de cada nível de zoom (horizontal em 4:3, como o fov) das armas com luneta; com um nível só é a
+// luneta da AUG / SG 553 (ponto vermelho). Só na Visão, com o jogador vivo mirando; sem arma na mão e sem a mira normal
+const SCOPE = { 'AWP': [40, 10], 'SSG 08': [40, 15], 'G3SG1': [40, 15], 'SCAR-20': [40, 15], 'AUG': [45], 'SG 553': [45] };
+let scopeKey = '';
+function scopeFov(ps) {
+  const zl = ps.present && ps.alive && ps.zoom > 0 && ps.weapon >= 0 ? SCOPE[meta.weapons[ps.weapon]] : null;
+  return cam === 'pov' && zl ? [zl[Math.min(ps.zoom, zl.length) - 1], zl.length] : null;
+}
+function paintScope(z) {
+  const k = z ? z.join('|') : '';
+  if (k === scopeKey) return;
+  scopeKey = k;
+  camera.fov = vfovOf(z ? z[0] : +settings.fov); camera.updateProjectionMatrix();
+  document.body.classList.toggle('scoped', !!z); $('scope').classList.toggle('dot', !!z && z[1] === 1);
+}
+
 // ------------------------------------------------------------------ laço
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
@@ -1985,7 +2003,12 @@ function loop(now) {
 
 // gancho para testes automáticos e para depurar no console
 window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, get mistakes() { return mine; },
-  grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; }, tracerLens: () => [...trLen.entries()].filter(([, g]) => g).map(([i, g]) => [i, g.len, g.kind]) };
+  grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; }, tracerLens: () => [...trLen.entries()].filter(([, g]) => g).map(([i, g]) => [i, g.len, g.kind]),
+  camFov: () => camera.fov,
+  // primeiro (jogador, tick) com cada nível de zoom numa arma de 2 níveis (testes do scope, CS-62)
+  findScoped: () => { const out = {}, s = {}; for (let f = 0; f < NF; f++) for (let p = 0; p < P; p++) { const t = T0 + f * STEP;
+    stateAt(p, t, s); const zl = s.present && s.alive && s.weapon >= 0 && SCOPE[meta.weapons[s.weapon]];
+    if (zl && zl.length === 2 && s.zoom && !out[s.zoom]) out[s.zoom] = [p, t + 8]; } return out; } };
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
 refreshPlayer(); playerReady = true;

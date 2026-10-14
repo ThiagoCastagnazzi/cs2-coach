@@ -126,6 +126,9 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
     câmeras, raio-X e granadas) e a engrenagem. Os botões de round saíram: o round aparece no placar e no tooltip da
     linha do tempo, e ⏮ ⏭ / `[` `]` trocam de round.
   - No celular: o seletor de jogador fica no topo, do cartão Coach só o botão "Erros", e a linha do tempo ganha uma linha própria.
+- **Scope (CS-62):** na Visão, quando o jogador mira com AWP, SSG 08, G3SG1 ou SCAR-20, a tela vira a luneta do jogo
+  (FOV do zoom 1/2, máscara preta redonda e as linhas finas); AUG/SG 553 mostram a luneta com ponto vermelho. Sem a
+  arma na mão nem a mira normal enquanto mira; nas outras câmeras nada muda.
 - **Teclas:** o teclado no painel de baixo mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
   Demos que não gravam os botões (FACEIT) mostram as teclas **estimadas** pelo movimento, com o selo "estimado" (CS-27);
   se nem isso der, o teclado vira o aviso "Esta demo não grava as teclas".
@@ -335,7 +338,7 @@ cs2-coach/
 | `hurts` | dano de arma de fogo | `tick, attacker, victim, weapon, hitgroup, dmg_health` |
 | `deaths` | morte | `tick, victim, attacker, weapon, headshot` |
 | `speeds` | jogador × tick | `tick, player, speed` (velocidade horizontal, u/s) |
-| `ticks` | jogador × tick | `tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck, weapon, keys` |
+| `ticks` | jogador × tick | `tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck, weapon, keys, zoom` |
 | `rounds` | round | `round, start (fim do freeze), end, winner (2=T, 3=CT, 0=?)` |
 | `players` | jogador | `player, name, team, shots` |
 | `grenades` | lançamento | `id, type (smoke/flash/he/molotov/decoy), player, team, start, end` (end = pousou/estourou) |
@@ -346,6 +349,8 @@ cs2-coach/
 - `player` = SteamID64 em texto (bots viram `BOT:<nick>`).
 - `team`: 2 = T, 3 = CT.
 - `round` começa em 1. Aquecimento é removido por padrão.
+- `zoom` (int8, CS-62) = 0 sem mirar, 1/2 = nível da luneta (`is_scoped` + `zoom_lvl` do `parse_ticks`; AUG/SG 553 não
+  têm `zoom_lvl` → 1). Na Dust2: 3665 ticks de AWP e 1058 de SSG 08 com zoom (amostra a cada 4 ticks).
 - `keys` (uint16) = teclas apertadas no tick, um bit por tecla na ordem de `parsing.KEY_NAMES`
   (W, A, S, D, JUMP, DUCK, WALK, FIRE, M2, RELOAD, USE). Vem de `buttons` quando a demo grava; senão é **estimada**
   (`keys_estimate.py`, CS-27: só W A S D, pulo, Ctrl, Shift e M1). A origem fica em `MatchData.meta["keys_source"]`
@@ -599,7 +604,7 @@ pelo orçamento). Ancient fica acima de 2 M triângulos mesmo com célula 2×; o
 - Vertigo: o prédio inteiro vem junto (Z de −992 a 17 798 com o guindaste); a área jogável fica no topo.
 
 **Partida (`playback.py`)**: frames a cada 2 ticks (32 Hz) × jogadores × 10 campos int16
-(`x, y, z, yaw·100, pitch·100, speed, hp, flags, weapon, keys`); `flags` = vivo | CT<<1 | duck(0..15)<<2;
+(`x, y, z, yaw·100, pitch·100, speed, hp, flags, weapon, keys`); `flags` = vivo | CT<<1 | duck(0..15)<<2 | zoom(0..2)<<6;
 `keys` = **OR dos 2 ticks** do frame (um toque de 1 tick no counter-strafe não some).
 Cada erro leva `keys` tick a tick dos 48 ticks antes do tiro (`KEYS_WINDOW`, 750 ms, a janela do mini-gráfico).
 Dust2 24 rounds = 3,1 MB comprimido. `meta.json` traz rounds, kills, tiros, erros (todos os primeiros
@@ -783,7 +788,12 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 - **Linha do tempo (CS-39):** `meta.bombs` = `{t, type, p}`. Todas as marcas entram em `tlEvents` (abate/morte do
   jogador analisado, bomba, erros) e o tooltip mostra o evento a até 6 px do cursor ou o relógio do round naquele ponto;
   só com mouse (`pointerType`), nunca no toque. Abates/morte por round contam do início do freeze até o próximo round.
-- `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
+- **Scope (CS-62):** `SCOPE` = FOV de cada nível de zoom por arma (horizontal em 4:3, como o `fov`: AWP 40/10,
+  SSG 08 / G3SG1 / SCAR-20 40/15, AUG / SG 553 45). `scopeFov` lê `zoom` do `flags`; `paintScope` troca o FOV da
+  câmera e a classe `body.scoped` só quando muda (a mudança do FOV nas Configurações força o laço a reaplicar).
+  A luneta é um `div.scope` com `radial-gradient(circle closest-side, …)` (círculo com a altura da tela, preto em
+  volta) + duas linhas de 1 px; `.dot` = ponto vermelho da AUG/SG 553. Sem viewmodel e sem `.crosshair` com scope.
+- `window.cs2coach` expõe `seek`, `tick`, `camFov`, `findScoped`, `tracerLens`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
   `setCam`, `slots`, `settings`, `setSetting`, `momentUrl`, `screenOf` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
   (three r170) e `bvh/three-mesh-bvh.module.js` (0.8.3, CS-36), mapeados no importmap do `index.html`.
