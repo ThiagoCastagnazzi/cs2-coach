@@ -99,6 +99,8 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   cada disparo e recarga quando ele aperta R. Na 1ª vez extrai os braços de cada time (~10 s) e as armas que aparecem
   na demo (~1 s cada) para `maps\models\viewmodels\`. `--no-viewmodel` desliga.
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
+  Demos que não gravam os botões (FACEIT) mostram as teclas **estimadas** pelo movimento, com o selo "estimado" (CS-27);
+  se nem isso der, o teclado vira o aviso "Esta demo não grava as teclas".
 - **Jogadores (CS-33):** a lista no canto superior esquerdo mostra os 10 (TR e CT do round atual) com tecla, nome, arma,
   abates/mortes e vida. Clique numa linha ou use **1–5** (TR) / **6–0** (CT) para ver por aquele jogador;
   **Q/R** = anterior/próximo vivo; **L** mostra/esconde a lista (no celular ela começa escondida; o seletor do topo
@@ -241,6 +243,7 @@ cs2-coach/
 │   ├── config.py           ← limiares (AnalysisConfig) e TICK_RATE
 │   ├── weapons.py          ← velocidade máxima e categoria de cada arma
 │   ├── parsing.py          ← .dem → MatchData
+│   ├── keys_estimate.py    ← teclas estimadas pelo movimento quando a demo não grava `buttons` (CS-27)
 │   ├── analysis.py         ← orquestra detectores, métricas, diagnóstico
 │   ├── replay.py           ← dados do mapa 3D e do replay do relatório (binário compacto)
 │   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
@@ -284,7 +287,9 @@ cs2-coach/
 - `team`: 2 = T, 3 = CT.
 - `round` começa em 1. Aquecimento é removido por padrão.
 - `keys` (uint16) = teclas apertadas no tick, um bit por tecla na ordem de `parsing.KEY_NAMES`
-  (W, A, S, D, JUMP, DUCK, WALK, FIRE, M2, RELOAD, USE). Só existe se a demo tiver `buttons`.
+  (W, A, S, D, JUMP, DUCK, WALK, FIRE, M2, RELOAD, USE). Vem de `buttons` quando a demo grava; senão é **estimada**
+  (`keys_estimate.py`, CS-27: só W A S D, pulo, Ctrl, Shift e M1). A origem fica em `MatchData.meta["keys_source"]`
+  (`"demo"` | `"estimado"`) e vai para o `meta.json` como `keys_source`.
 
 Depois dos detectores, `shots` ganha: `burst_id, first_shot, bullet_in_burst, max_speed,
 accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit, damage, died_after`.
@@ -317,6 +322,13 @@ accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit
   A → para a esquerda, Shift → ~70 u/s; em 13/13 tiros imprecisos havia W/A/S/D apertado no clique e em 9/11
   counter-strafes aparecem A **e** D nos 300 ms antes do tiro. Jogador morto aparece com lixo (ex.: JUMP): filtre `alive`.
   Vem `float64` quando há NaN — `parsing.buttons_to_keys` trata.
+- **Demos da FACEIT não gravam `buttons`** (Dust2, patch 14190): a coluna nem vem no `parse_ticks`; o único campo de
+  botão é `m_nToggleButtonDownMask`, sempre 0. Elas trazem `CCSPlayer_MovementServices.m_bDesiresDuck` e
+  `m_nLastActualJumpPressTick` (a demo de MM da Mirage só traz o primeiro). `m_bDesiresDuck` bate **100%** com o DUCK
+  de `buttons` na Mirage. `m_nLastActualJumpPressTick` está numa base de tempo própria (~2,4× o tick da demo): só a
+  **mudança** do valor indica o aperto. O bit JUMP de `buttons` **não** registra pulo pela roda do mouse: na Mirage
+  há 146 apertos de J e 710 pulos de verdade (velocidade vertical saltando para > 200 u/s); 95% dos apertos de J viram pulo.
+  `m_flMaxspeed` do movement services vale sempre 260 (não muda com a arma).
 - Bomba (`bomb_planted/defused/exploded`): o campo `site` é o **índice da entidade** do bombsite (Mirage: 184/185),
   não "A"/"B". Na Mirage de teste: 7 plantas, 1 desarme, 2 explosões.
 - `round_end.total_rounds_played` é contado **diferente** entre versões de demo, e o aquecimento pode ter
@@ -573,7 +585,26 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 - **Teclas (CS-24):** overlay de teclado (W A S D, Shift, Ctrl, Espaço, M1, M2, R, E) do jogador da câmera, no canto
   inferior direito (no celular, à esquerda acima do medidor, e some com o cartão aberto). Acende sem transição
   (é dado do tick). O cartão do erro ganha faixas tick a tick das teclas alinhadas ao mini-gráfico de velocidade
-  (A/D em azul = counter-strafe visível) e a frase "No clique você ainda segurava D". Demo sem `buttons` → sem overlay.
+  (A/D em azul = counter-strafe visível) e a frase "No clique você ainda segurava D".
+- **Teclas estimadas (CS-27, `keys_estimate.py`):** sem `buttons`, `parsing._ticks_keys` monta as teclas pelo
+  movimento. Física do chão do CS2 a 64 ticks: atrito tira `max(v, 80)·5,2/64` por tick (sv_stopspeed 80,
+  sv_friction 5,2) e a tecla acelera até ~20 u/s por tick na direção dela (inclusive na velocidade máxima, onde só
+  repõe o atrito). Resíduo = velocidade agora − (anterior só com atrito), projetado na frente/lado da mira: > 5 u/s =
+  W/A, < −5 = S/D (`KEY_THRESHOLD`); frear mais rápido que o atrito vira a tecla oposta, então o counter-strafe sai
+  sozinho. Só no chão (no ar a aceleração é pequena demais). Ctrl = `m_bDesiresDuck` (sem a prop: `duck > 0,5`);
+  pulo = mudança de `m_nLastActualJumpPressTick` (sem a prop: vz sobe para > 200 u/s); Shift = no chão, sem agachar,
+  velocidade estável (±3 u/s) entre 42% e 58% da máxima da arma; M1 = ticks do `weapon_fire` e o intervalo entre
+  tiros a ≤ 12 ticks (spray = M1 segurado).
+  **Calibração na Mirage (tem `buttons`, 404 mil ticks no chão, jogador vivo):** W 89,6% / A 96,5% / S 98,3% / D 96,4%
+  de acerto por tick (com o jogador se movendo: 96,5 / 95,0 / 98,3 / 95,1%); precisão W 0,97, A 0,93, D 0,92, S 0,88.
+  W perde revocação (75%) porque 90% dos W não vistos são com velocidade 0 (segurando W no freeze time ou contra a
+  parede: não dá para ver pela física). Limiar 3/5/7/9 → 95,26/95,24/94,15/92,46% de média: 5 tem quase o mesmo acerto
+  e menos tecla fantasma. Ctrl 100%. Shift: precisão 0,97, revocação 0,45 (Shift parado/acelerando não aparece).
+  M1: precisão 0,90, revocação 0,32 (cliques sem tiro, segurar depois do último tiro).
+  **Na FACEIT da Dust2** (estimado): 32 de 34 counter-strafes mostram A e D nos 300 ms antes do tiro (Mirage com
+  `buttons` de verdade: 9 de 11) e 17 de 20 tiros imprecisos têm W/A/S/D no clique.
+  Navegador: selo "estimado" no teclado (com a explicação no `title`), "provavelmente" na frase do cartão e uma nota
+  nas faixas de teclas; demo sem teclas nenhuma → o teclado vira o aviso "Esta demo não grava as teclas".
 - **Granadas (CS-13):** tudo é função do tick (pausar/voltar mostra o estado exato). Trajetória = tubo fino
   (raio 3 u, 6 lados; linha de 1 px sumia contra a areia) com `setDrawRange` até o ponto do tick atual, mais
   1,5 s depois de pousar com fade; na visão de quem jogou, os primeiros 80 u são pulados (senão o tubo cobre a tela).

@@ -92,7 +92,15 @@ select.pill { appearance: none; -webkit-appearance: none; padding-right: 28px; m
 /* teclas pressionadas (CS-24) — reflete o dado do tick: sem transição */
 .keys { position: absolute; right: 12px; bottom: 12px; z-index: 4; padding: 8px 10px 10px; border-radius: 14px; display: none; transition: transform 200ms var(--ease-out); }
 body.has-keys .keys { display: block; }
-.keys .cap { font-size: 10.5px; color: var(--ink-3); letter-spacing: .04em; margin: 0 0 6px 1px; max-width: 196px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keys .cap { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--ink-3); letter-spacing: .04em; margin: 0 0 6px 1px; max-width: 196px; white-space: nowrap; }
+.keys .cap #keysCap { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* CS-27: teclas estimadas (selo) ou demo sem teclas (aviso no lugar do teclado) */
+.keys .est { flex-shrink: 0; margin-left: auto; padding: 1px 6px; border-radius: 999px; background: rgba(250,178,25,0.16); color: var(--warning-ink); font: 600 9.5px var(--mono); letter-spacing: .02em; cursor: help; }
+.keys .nokeys { display: none; margin: 0; font-size: 12px; color: var(--ink-3); max-width: 196px; }
+body.no-keys .keys { display: block; }
+body.no-keys .keys .kgrid, body.no-keys .keys .cap { display: none; }
+body.no-keys .keys .nokeys { display: block; }
+.mckeys .est-note { margin: 4px 0 0; font-size: 11px; color: var(--warning-ink); }
 .kgrid { display: grid; grid-template-columns: repeat(3, 30px) 6px repeat(2, 30px); grid-auto-rows: 30px; gap: 4px; }
 .kk { display: grid; place-items: center; border-radius: 7px; background: var(--raise-2); box-shadow: inset 0 -2px 0 rgba(0,0,0,0.35);
   font: 600 12px/1 var(--mono); color: var(--ink-3); }
@@ -104,7 +112,7 @@ body.panel-on .keys { transform: translateX(-372px); }
 .mckeys { margin: -6px 0 12px; }
 @media (max-width: 760px) {
   .keys { right: auto; left: 12px; bottom: 92px; padding: 6px 8px 8px; }
-  .keys .cap { display: none; }
+  .keys .cap { margin: 0 0 4px; } .keys .cap #keysCap { display: none; } .keys .cap:has(.est[hidden]) { display: none; }
   .kgrid { grid-template-columns: repeat(3, 24px) 4px repeat(2, 24px); grid-auto-rows: 24px; gap: 3px; }
   .kk { font-size: 10.5px; } .kk.sm { font-size: 8px; }
   body.panel-on .keys { transform: none; }
@@ -398,7 +406,8 @@ body.panel-on .killfeed { transform: translateX(-372px); }
     </div>
 
     <div class="keys glass" id="keys" aria-label="Teclas pressionadas" role="img">
-      <div class="cap" id="keysCap">TECLAS</div>
+      <div class="cap"><span id="keysCap">TECLAS</span><span class="est" id="keysEst" hidden>estimado</span></div>
+      <p class="nokeys">Esta demo não grava as teclas.</p>
       <div class="kgrid">
         <span class="kk" data-k="W" style="grid-area:1/2">W</span>
         <span class="kk fire" data-k="FIRE" style="grid-area:1/5" title="Tiro">M1</span>
