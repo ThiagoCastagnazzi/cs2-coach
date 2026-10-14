@@ -124,6 +124,10 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   bomba (losango: laranja = plantada, azul = desarmada, vermelho = explodiu); passando o mouse aparece o round, o
   relógio e o que aconteceu. Cada botão de round mostra quantos abates você fez (`2K`) e fica com o número vermelho se
   você morreu.
+- **Abrir outra demo (CS-40):** o botão **Demos** no topo (no celular: Configurações → "Abrir outra demo…") lista os
+  `.dem` da pasta `demos\` e abre a escolhida sem fechar o `ver.bat` (mapa, agentes e arma são preparados de novo; se
+  o mapa daquela demo ainda não foi extraído, extrai na hora). No celular, velocidade, câmeras, raio-X e granadas
+  ficam no botão **⋯** da barra de baixo, que fica com uma linha só.
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -520,6 +524,12 @@ Dust2 24 rounds: 386 lançamentos + 382 efeitos ≈ 470 KB a mais no JSON (sem c
 **Servidor (`viewer.py`)**: `ThreadingHTTPServer` só em 127.0.0.1 (porta 8765 ou a próxima livre).
 Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, `/api/frames.bin`,
 `/api/map.bin` (ou `/api/cloud.json`). ES modules funcionam porque é http (não file://).
+**Trocar de demo (CS-40):** `GET /api/demos` (nome, MB, data, qual está aberta), `POST /api/open {"name"}` e
+`GET /api/status` (`ready`/`loading`/`error` + passo atual). `safe_demo_path` só aceita um `.dem` **direto dentro** de
+`demos\` (sem `/`, `\`, `..`, nome com ponto no começo ou link para fora). O POST recusa `Origin` que não seja a
+própria página (outro site aberto no navegador não troca a demo). A preparação roda numa thread com o mesmo
+`cli._prepare_view` da abertura e troca o dicionário de arquivos de uma vez; o navegador acompanha o status e
+recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 
 **Navegador (`viewer_static/app.js`)**
 - Mapa: `MeshLambertMaterial` com `flatShading` + cor por vértice, céu/névoa claros, sol + hemisfério.
