@@ -1,0 +1,984 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#09090b">
+<meta name="color-scheme" content="dark">
+<title>CS2 Coach · {{ r.map }}</title>
+<style>
+/* ======================================================================
+   Tokens
+   Movimento segue as skills de Emil Kowalski (skills-design/): curvas fortes,
+   UI < 300 ms, só transform/opacity, hover só com mouse, reduced-motion.
+   ====================================================================== */
+:root {
+  color-scheme: dark;
+  --bg: #09090b;
+  --raise-1: rgba(255,255,255,0.028);
+  --raise-2: rgba(255,255,255,0.05);
+  --raise-3: rgba(255,255,255,0.08);
+  --ink: #f2f1ee;
+  --ink-2: #b9b8b1;
+  --ink-3: #85847e;
+  --hair: rgba(255,255,255,0.07);
+  --ring: 0 0 0 1px rgba(255,255,255,0.065);
+  --shadow-card: 0 0 0 1px rgba(255,255,255,0.06), 0 1px 1px rgba(0,0,0,0.3), 0 8px 24px -12px rgba(0,0,0,0.6);
+  --shadow-float: 0 0 0 1px rgba(255,255,255,0.08), 0 12px 40px -8px rgba(0,0,0,0.7), 0 2px 6px rgba(0,0,0,0.4);
+  --accent: #3987e5;
+  --good: #0ca30c;   --good-ink: #5fcf5f;
+  --warning: #fab219; --warning-ink: #fbc95a;
+  --critical: #d03b3b; --critical-ink: #ef8b8b;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --r-lg: 16px; --r-md: 12px; --r-sm: 8px;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; color: var(--ink); background: var(--bg);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+button, select { font: inherit; color: inherit; }
+button, [role="button"] { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.num { font-variant-numeric: tabular-nums; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Pressionáveis: resposta imediata ao toque/clique */
+.press { transition: transform 160ms var(--ease-out), background-color 160ms ease, color 160ms ease; }
+.press:active { transform: scale(0.97); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------------- Barra superior (material translúcido) ---------------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 20px 10px;
+  background: rgba(9,9,11,0.72);
+  backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+.topbar::after { /* borda suave em vez de linha dura */
+  content: ""; position: absolute; left: 0; right: 0; bottom: -16px; height: 16px; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(9,9,11,0.55), transparent);
+}
+.topbar-in { max-width: 1320px; margin: 0 auto; display: flex; align-items: center; gap: 14px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -0.01em; flex-shrink: 0; }
+.brand svg { color: var(--accent); }
+.match { color: var(--ink-3); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.match b { color: var(--ink-2); font-weight: 550; }
+.spacer { flex: 1; }
+.player-pick { position: relative; flex-shrink: 0; }
+.player-pick select {
+  appearance: none; -webkit-appearance: none; max-width: 220px; text-overflow: ellipsis;
+  background: var(--raise-2); border: 0; box-shadow: var(--ring); border-radius: 999px;
+  padding: 6px 30px 6px 12px; font-size: 16px; font-weight: 550; cursor: pointer;
+}
+@media (pointer: fine) { .player-pick select { font-size: 13px; } }
+.player-pick svg { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--ink-3); }
+@media (prefers-reduced-transparency: reduce) { .topbar { background: var(--bg); backdrop-filter: none; } }
+
+.wrap { max-width: 1320px; margin: 0 auto; padding: 8px 20px calc(64px + env(safe-area-inset-bottom, 0px)); }
+@media (max-width: 640px) { .wrap, .topbar { padding-left: 14px; padding-right: 14px; } .match { display: none; } }
+
+/* ---------------- Herói: o veredito primeiro ---------------- */
+.hero { padding: 28px 0 22px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 32px; align-items: end; }
+@media (max-width: 980px) { .hero { grid-template-columns: 1fr; gap: 20px; padding-top: 20px; } }
+.eyebrow { font-size: 12px; color: var(--ink-3); letter-spacing: 0.02em; margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+.team { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: var(--raise-3); color: var(--ink-2); letter-spacing: 0.04em; }
+.pname { font-size: clamp(30px, 4.2vw, 46px); line-height: 1.08; letter-spacing: -0.03em; font-weight: 700; margin: 0 0 14px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.verdict { display: flex; gap: 10px; align-items: flex-start; max-width: 560px; }
+.verdict p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.verdict strong { color: var(--ink); font-weight: 600; }
+.sev { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
+  padding: 0 9px 0 7px; border-radius: 999px; background: var(--raise-2); line-height: 22px; }
+.sev::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.sev.critical { color: var(--critical-ink); } .sev.warning { color: var(--warning-ink); } .sev.good { color: var(--good-ink); }
+
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--hair);
+  border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-card); }
+@media (max-width: 640px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.metric { background: #0f0f12; padding: 14px 16px 15px; min-width: 0; }
+.metric .k { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.metric .v { font-size: 30px; line-height: 1.15; font-weight: 650; letter-spacing: -0.035em; margin: 4px 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.metric .v small { font-size: 15px; color: var(--ink-3); font-weight: 500; letter-spacing: -0.01em; margin-left: 1px; }
+.metric .d { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.metric .d .good { color: var(--good-ink); } .metric .d .bad { color: var(--critical-ink); }
+@media (max-width: 640px) { .metric .v { font-size: 25px; } }
+
+/* ---------------- Visualizador ---------------- */
+.viewer { position: relative; border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-card);
+  background: radial-gradient(120% 90% at 40% 30%, #12161c 0%, #0b0c0f 55%, #09090b 100%); }
+.stage { position: relative; height: min(74vh, 780px); min-height: 520px; }
+.stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.stage-tools { position: absolute; left: 14px; top: 14px; display: flex; gap: 6px; flex-wrap: wrap; z-index: 2; max-width: calc(100% - 420px); }
+.glass { background: rgba(20,21,24,0.68); backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%); box-shadow: var(--shadow-float); }
+@media (prefers-reduced-transparency: reduce) { .glass { background: #151619; backdrop-filter: none; } }
+.chip-toggle { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px 0 9px; border: 0; border-radius: 999px;
+  font-size: 12.5px; font-weight: 550; cursor: pointer; color: var(--ink); }
+.chip-toggle .dot { width: 8px; height: 8px; border-radius: 50%; }
+.chip-toggle[aria-pressed="false"] { color: var(--ink-3); }
+.chip-toggle[aria-pressed="false"] .dot { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.icon-btn { width: 30px; height: 30px; display: inline-grid; place-items: center; border: 0; border-radius: 999px; cursor: pointer; color: var(--ink-2); background: transparent; }
+.stage-tip { position: absolute; pointer-events: none; z-index: 3; display: none; font-size: 12px; padding: 6px 9px; border-radius: var(--r-sm);
+  white-space: nowrap; transform: translate(14px, -50%); }
+.stage-help { position: absolute; left: 14px; bottom: 12px; font-size: 12px; color: var(--ink-3); pointer-events: none; z-index: 1; }
+@media (pointer: coarse) { .stage-help .mouse { display: none; } }
+@media (pointer: fine) { .stage-help .touch { display: none; } }
+.fallback { position: absolute; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; color: var(--ink-2); }
+
+/* Painel flutuante */
+.panel { position: absolute; top: 14px; right: 14px; bottom: 77px; width: 372px; border-radius: var(--r-lg); z-index: 4;
+  display: flex; flex-direction: column; overflow: hidden; }
+@media (max-width: 980px) {
+  .stage { height: 58svh; min-height: 380px; }
+  .stage-tools { max-width: calc(100% - 28px); }
+  .stage-help { display: none; }
+  .panel { position: static; width: auto; border-radius: 0; box-shadow: 0 -1px 0 var(--hair); background: #0e0f12; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+.view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.view[hidden] { display: none; }
+.view.enter-fwd { animation: enter-fwd 200ms var(--ease-out); }
+.view.enter-back { animation: enter-back 200ms var(--ease-out); }
+@keyframes enter-fwd { from { opacity: 0; transform: translateX(10px); } }
+@keyframes enter-back { from { opacity: 0; transform: translateX(-10px); } }
+
+.tabs { display: flex; gap: 2px; padding: 10px 10px 0; }
+.tab { flex: 1; height: 32px; border: 0; background: transparent; border-radius: var(--r-sm); color: var(--ink-3); font-size: 13px; font-weight: 550; cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--raise-3); color: var(--ink); }
+.list-head { padding: 12px 16px 6px; font-size: 12px; color: var(--ink-3); }
+.list { list-style: none; margin: 0; padding: 0 6px 8px; overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
+@media (max-width: 980px) { .list { max-height: 420px; } }
+.row { width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; text-align: left;
+  border: 0; background: transparent; border-radius: 10px; padding: 9px 10px; cursor: pointer; }
+.row .rnd { font: 600 11px/1 var(--mono); color: var(--ink-3); background: var(--raise-2); border-radius: 6px; padding: 5px 0; text-align: center; }
+.row .main { min-width: 0; display: block; }
+.row .t1 { font-size: 13.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 7px; }
+.row .t1 .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.row .t1 .txt { overflow: hidden; text-overflow: ellipsis; }
+.row .t2 { display: block; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .spd { font: 500 12px/1.2 var(--mono); color: var(--ink-2); text-align: right; white-space: nowrap; }
+.row .spd .died { display: block; color: var(--critical-ink); font: 500 11px/1.4 system-ui, sans-serif; margin-top: 2px; }
+.row[aria-current="true"] { background: var(--raise-3); }
+.empty { padding: 28px 18px; color: var(--ink-3); font-size: 13.5px; text-align: center; }
+
+.detail-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 4px; }
+.detail-head .nav { margin-left: auto; display: flex; gap: 2px; }
+.back { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px 0 6px; border: 0; background: transparent; border-radius: var(--r-sm); color: var(--ink-2); font-size: 13px; cursor: pointer; }
+.detail { padding: 6px 16px 16px; overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
+.d-title { font-size: 19px; font-weight: 650; letter-spacing: -0.02em; margin: 8px 0 4px; overflow-wrap: anywhere; }
+.d-sub { font-size: 12.5px; color: var(--ink-3); margin-bottom: 14px; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--hair); border-radius: var(--r-md); overflow: hidden; }
+.fact { background: #141518; padding: 9px 11px; min-width: 0; }
+.fact .k { font-size: 11.5px; color: var(--ink-3); }
+.fact .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fact .v.bad { color: var(--critical-ink); } .fact .v.good { color: var(--good-ink); }
+.chart-cap { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-3); margin: 16px 0 4px; }
+.chart svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: none; }
+.player-ctl { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.play { width: 36px; height: 36px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--ink); color: #0b0b0c; cursor: pointer; flex-shrink: 0; }
+input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 24px; background: transparent; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--raise-3); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 4px; background: var(--raise-3); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--ink); margin-top: -5px; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--ink); }
+.tlabel { font: 500 12px/1 var(--mono); color: var(--ink-2); min-width: 58px; text-align: right; }
+.rates { display: inline-flex; gap: 2px; padding: 2px; background: var(--raise-2); border-radius: 999px; margin-top: 10px; }
+.rates button { border: 0; background: transparent; color: var(--ink-3); font-size: 12px; font-weight: 550; height: 26px; padding: 0 10px; border-radius: 999px; cursor: pointer; }
+.rates button[aria-pressed="true"] { background: var(--raise-3); color: var(--ink); }
+.cmd { margin-top: 14px; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: var(--r-md); background: #141518; }
+.cmd code { font: 500 12.5px/1.4 var(--mono); color: var(--ink-2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.copy { width: 30px; height: 30px; border: 0; border-radius: var(--r-sm); background: var(--raise-2); color: var(--ink-2); cursor: pointer; display: grid; place-items: center; flex-shrink: 0; }
+.copy svg { grid-area: 1 / 1; transition: opacity 200ms ease, filter 200ms ease, transform 200ms var(--ease-out); }
+.copy .i-check { opacity: 0; filter: blur(2px); transform: scale(0.9); color: var(--good-ink); }
+.copy.done .i-copy { opacity: 0; filter: blur(2px); transform: scale(0.9); }
+.copy.done .i-check { opacity: 1; filter: blur(0); transform: scale(1); }
+.legend-mini { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--ink-3); margin-top: 12px; }
+.legend-mini i { display: inline-block; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+
+/* Faixa de rounds */
+.rounds { display: flex; align-items: flex-end; gap: 3px; padding: 10px 14px 12px; overflow-x: auto; scroll-snap-type: x proximity;
+  box-shadow: 0 -1px 0 var(--hair); background: rgba(9,9,11,0.5); overscroll-behavior-x: contain; scrollbar-width: thin; }
+.rounds .all { height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: var(--raise-2); color: var(--ink-3); font-size: 12px; font-weight: 550; cursor: pointer; flex-shrink: 0; margin-right: 6px; }
+.rounds .all[aria-pressed="true"] { background: var(--raise-3); color: var(--ink); }
+.rbtn { flex: 0 0 28px; height: 40px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; padding: 3px 0 4px; scroll-snap-align: start; }
+.rbtn .bars { display: flex; flex-direction: column-reverse; gap: 1px; width: 8px; }
+.rbtn .bars span { display: block; height: 3px; border-radius: 1px; }
+.rbtn .n { font: 600 10px/1 var(--mono); color: var(--ink-3); }
+.rbtn[aria-pressed="true"] { background: var(--raise-3); }
+.rbtn[aria-pressed="true"] .n { color: var(--ink); }
+.rbtn:disabled { cursor: default; opacity: 0.35; }
+
+/* ---------------- Detalhes ---------------- */
+.section-title { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0 0 14px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+.card { background: var(--raise-1); border-radius: var(--r-lg); box-shadow: var(--shadow-card); padding: 18px 18px 16px; min-width: 0; }
+.p-detail > .card { margin-top: 16px; }
+.diag { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; box-shadow: 0 -1px 0 var(--hair); align-items: start; }
+.diag:first-of-type { box-shadow: none; padding-top: 0; }
+.diag h4 { margin: 0; font-size: 14px; font-weight: 600; line-height: 22px; }
+.diag p { margin: 0; grid-column: 2; color: var(--ink-2); font-size: 14px; }
+.bars { display: grid; gap: 11px; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr) 40px; gap: 12px; align-items: center; font-size: 13px; }
+.bar-row .lbl { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-track { position: relative; height: 8px; background: var(--raise-2); border-radius: 4px; }
+.bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--accent); }
+.bar-lobby { position: absolute; top: -4px; bottom: -4px; width: 2px; border-radius: 1px; background: var(--ink); opacity: 0.8; }
+.bar-val { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .bar-row { grid-template-columns: minmax(0, 1fr) 40px; row-gap: 5px; } .bar-row .lbl { grid-column: 1 / -1; } }
+.key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); margin-top: 14px; }
+.key i { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.tbl { overflow-x: auto; margin: 0 -6px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 9px 6px; white-space: nowrap; }
+th { color: var(--ink-3); font-weight: 500; font-size: 12px; }
+td { box-shadow: 0 -1px 0 var(--hair); }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td code { font: 500 12px var(--mono); color: var(--ink-2); }
+.foot { font-size: 12px; color: var(--ink-3); margin-top: 28px; max-width: 760px; }
+
+.p-hero, .p-detail { display: none; }
+.p-hero.active { display: grid; }
+.p-detail.active { display: block; }
+
+/* Entrada da página: uma vez por carregamento, escalonada */
+.rise { animation: rise 320ms var(--ease-out) both; }
+.rise.d1 { animation-delay: 50ms; } .rise.d2 { animation-delay: 100ms; } .rise.d3 { animation-delay: 150ms; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover { background: var(--raise-2); }
+  .row[aria-current="true"]:hover { background: var(--raise-3); }
+  .tab:hover, .back:hover, .icon-btn:hover, .copy:hover { color: var(--ink); background: var(--raise-3); }
+  .chip-toggle:hover { color: var(--ink); }
+  .rbtn:not(:disabled):hover { background: var(--raise-2); }
+  .rounds .all:hover, .rates button:hover { color: var(--ink); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise, .view.enter-fwd, .view.enter-back { animation: fade 160ms ease both; }
+  .press:active { transform: none; }
+  @keyframes fade { from { opacity: 0; } }
+}
+</style>
+{% if r.scene %}<script type="importmap">
+{ "imports": {
+  "three": "{{ three_url }}",
+  "three/addons/controls/OrbitControls.js": "{{ orbit_url }}"
+} }
+</script>{% endif %}
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-mark" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.25" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 1.5v4M10 14.5v4M1.5 10h4M14.5 10h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/></symbol>
+    <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-left" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-right" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 16 16"><rect x="4" y="3" width="3" height="10" rx=".8" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx=".8" fill="currentColor"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3.5V3.3A1.8 1.8 0 0 0 8.7 1.5H4.3A1.8 1.8 0 0 0 2.5 3.3v4.4a1.8 1.8 0 0 0 1.8 1.8h.2" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 16 16"><path d="M2.5 6V3.8c0-.7.6-1.3 1.3-1.3H6M10 2.5h2.2c.7 0 1.3.6 1.3 1.3V6M13.5 10v2.2c0 .7-.6 1.3-1.3 1.3H10M6 13.5H3.8c-.7 0-1.3-.6-1.3-1.3V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand"><svg width="20" height="20"><use href="#i-mark"/></svg>CS2 Coach</div>
+    <div class="match"><b>{{ r.map }}</b> · {{ r.rounds }} {{ 'round' if r.rounds == 1 else 'rounds' }} · <span title="{{ r.file }}">{{ r.file }}</span></div>
+    <div class="spacer"></div>
+    {% if r.players|length > 1 %}
+    <label class="player-pick"><span class="sr">Jogador</span>
+      <select id="sel" class="press">
+        {% for p in r.players %}<option value="{{ loop.index0 }}">{{ p.name }} · {{ p.team }}</option>{% endfor %}
+      </select>
+      <svg width="14" height="14"><use href="#i-chev-down"/></svg>
+    </label>
+    {% endif %}
+  </div>
+</header>
+
+<main class="wrap">
+  {% for p in r.players %}{% set st = p.stats %}{% set d = st.first_shot_dist %}{% set ld = r.lobby.first_shot_dist %}
+  {% set inacc = d.ATIROU_CEDO + d.EM_MOVIMENTO + d.NO_AR %}{% set linacc = ld.ATIROU_CEDO + ld.EM_MOVIMENTO + ld.NO_AR %}
+  {% set top = p.diagnostics[0] if p.diagnostics else none %}
+  <section class="p-hero hero{% if loop.first %} active{% endif %}" data-idx="{{ loop.index0 }}">
+    <div class="rise">
+      <div class="eyebrow"><span>Análise mecânica</span><span class="team">{{ p.team }}</span></div>
+      <h1 class="pname" title="{{ p.name }}">{{ p.name }}</h1>
+      {% if top %}
+      <div class="verdict"><span class="sev {{ top.severity }}">{{ {'critical':'Prioridade','warning':'Atenção','good':'Ponto forte'}[top.severity] }}</span>
+        <p><strong>{{ top.title }}.</strong> {{ top.text }}</p></div>
+      {% endif %}
+    </div>
+    <div class="metrics rise d1" role="list">
+      {% set dl = delta(st.first_shot_accuracy, r.lobby.first_shot_accuracy) %}
+      <div class="metric" role="listitem"><div class="k">Acerto do 1º tiro</div>
+        <div class="v">{{ fmt(st.first_shot_accuracy, '') }}{% if st.first_shot_accuracy is not none %}<small>%</small>{% endif %}</div>
+        <div class="d">{% if dl %}<span class="{{ dl.tone }}">{{ dl.text }}</span>{% else %}—{% endif %}</div></div>
+      <div class="metric" role="listitem"><div class="k">Parado · andando</div>
+        <div class="v">{{ fmt(st.hit_when_stopped, '') }}{% if st.hit_when_stopped is not none %}<small>%</small>{% endif %} <small>·</small> {{ fmt(st.hit_when_moving, '') }}{% if st.hit_when_moving is not none %}<small>%</small>{% endif %}</div>
+        <div class="d">em {{ st.stopped_n }} · {{ st.moving_n }} tiros</div></div>
+      {% set dl = delta(inacc, linacc, false) %}
+      <div class="metric" role="listitem"><div class="k">1º tiro impreciso</div>
+        <div class="v">{{ '%.0f'|format(inacc) }}<small>%</small></div>
+        <div class="d">{% if dl %}<span class="{{ dl.tone }}">{{ dl.text }}</span>{% endif %}</div></div>
+      {% set dl = delta(st.counter_strafe_rate, r.lobby.counter_strafe_rate) %}
+      <div class="metric" role="listitem"><div class="k">Counter-strafe{% if st.stop_time_ms %} · ~{{ st.stop_time_ms|round|int }} ms{% endif %}</div>
+        <div class="v">{{ fmt(st.counter_strafe_rate, '') }}{% if st.counter_strafe_rate is not none %}<small>%</small>{% endif %}</div>
+        <div class="d">{% if dl %}<span class="{{ dl.tone }}">{{ dl.text }}</span>{% else %}—{% endif %}</div></div>
+    </div>
+  </section>
+  {% endfor %}
+
+  {% if r.scene %}
+  <section class="viewer rise d2" aria-label="Mapa 3D e replay dos primeiros tiros">
+    <div class="stage" id="stage">
+      <div class="stage-tools">
+        <button class="chip-toggle glass press" aria-pressed="true" data-sev="good" type="button"><span class="dot" style="background:var(--good)"></span>Preciso</button>
+        <button class="chip-toggle glass press" aria-pressed="true" data-sev="warning" type="button"><span class="dot" style="background:var(--warning)"></span>Parada lenta</button>
+        <button class="chip-toggle glass press" aria-pressed="true" data-sev="critical" type="button"><span class="dot" style="background:var(--critical)"></span>Impreciso</button>
+        <button class="icon-btn glass press" id="recenter" type="button" title="Ver o mapa todo" aria-label="Ver o mapa todo"><svg width="16" height="16"><use href="#i-focus"/></svg></button>
+      </div>
+      <div class="stage-tip glass" id="tip"></div>
+      <div class="stage-help"><span class="mouse">Arraste para girar · botão direito move · role para zoom</span><span class="touch">Um dedo gira · dois dedos movem e dão zoom</span></div>
+      <div class="fallback" id="fallback">O 3D não abriu: o navegador precisa de WebGL.<br>As métricas abaixo continuam valendo.</div>
+    </div>
+
+    <aside class="panel glass" id="panel" aria-label="Tiros">
+      <div class="view" id="vList">
+        <div class="tabs" role="tablist">
+          <button class="tab press" role="tab" aria-selected="true" data-tab="worst" type="button">Para rever</button>
+          <button class="tab press" role="tab" aria-selected="false" data-tab="all" type="button">Todos os tiros</button>
+        </div>
+        <div class="list-head" id="listHead"></div>
+        <ul class="list" id="list"></ul>
+      </div>
+      <div class="view" id="vDetail" hidden>
+        <div class="detail-head">
+          <button class="back press" id="back" type="button"><svg width="16" height="16"><use href="#i-left"/></svg>Lista</button>
+          <div class="nav">
+            <button class="icon-btn press" id="prevShot" type="button" title="Tiro anterior (←)" aria-label="Tiro anterior"><svg width="16" height="16"><use href="#i-left"/></svg></button>
+            <button class="icon-btn press" id="nextShot" type="button" title="Próximo tiro (→)" aria-label="Próximo tiro"><svg width="16" height="16"><use href="#i-right"/></svg></button>
+          </div>
+        </div>
+        <div class="detail">
+          <span class="sev" id="dSev"></span>
+          <h2 class="d-title" id="dTitle"></h2>
+          <div class="d-sub" id="dSub"></div>
+          <div class="facts" id="dFacts"></div>
+          <div class="chart-cap"><span>Velocidade antes do tiro</span><span id="dChartVal" class="num"></span></div>
+          <div class="chart" id="chart"></div>
+          <div class="player-ctl">
+            <button class="play press" id="play" type="button" aria-label="Reproduzir"><svg width="16" height="16"><use href="#i-play"/></svg></button>
+            <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Linha do tempo do replay">
+            <span class="tlabel" id="tlabel">0 ms</span>
+          </div>
+          <div class="rates" role="group" aria-label="Velocidade do replay">
+            <button data-rate="0.25" type="button" class="press">0,25×</button>
+            <button data-rate="0.5" type="button" class="press">0,5×</button>
+            <button data-rate="1" type="button" class="press">1×</button>
+          </div>
+          <div class="legend-mini">
+            <span><i style="width:12px;height:3px;background:var(--good)"></i>trajeto preciso</span>
+            <span><i style="width:12px;height:3px;background:var(--critical)"></i>rápido demais</span>
+            <span><i style="width:9px;height:9px;background:#e66767"></i>inimigo</span>
+            <span><i style="width:9px;height:9px;background:#fab219"></i>vítima</span>
+          </div>
+          <div class="cmd"><code id="dCmd"></code>
+            <button class="copy press" id="dCopy" type="button" aria-label="Copiar comando"><svg class="i-copy" width="15" height="15"><use href="#i-copy"/></svg><svg class="i-check" width="15" height="15"><use href="#i-check"/></svg></button>
+          </div>
+          <p class="d-sub" style="margin:8px 0 0">Cole no console do CS2 com a demo aberta. Volta 2 s antes do tiro.</p>
+        </div>
+      </div>
+    </aside>
+    <div class="rounds" id="rounds" aria-label="Filtrar por round"></div>
+  </section>
+  {% endif %}
+
+  {% for p in r.players %}{% set st = p.stats %}
+  <section class="p-detail{% if loop.first %} active{% endif %}" data-idx="{{ loop.index0 }}">
+    <div class="grid2 rise d3">
+      <div class="card">
+        <h3 class="section-title">Diagnóstico</h3>
+        {% for d in p.diagnostics %}
+        <div class="diag"><span class="sev {{ d.severity }}">{{ {'critical':'Crítico','warning':'Atenção','good':'Bom'}[d.severity] }}</span>
+          <h4>{{ d.title }}</h4><p>{{ d.text }}</p></div>
+        {% endfor %}
+      </div>
+      <div class="card">
+        <h3 class="section-title">Como você estava ao dar o 1º tiro</h3>
+        <div class="bars">
+        {% for c in r.categories %}{% set v = st.first_shot_dist[c] %}{% set lv = r.lobby.first_shot_dist[c] %}
+          <div class="bar-row" title="{{ r.labels[c] }}: você {{ '%.1f'|format(v) }}% · lobby {{ '%.1f'|format(lv) }}%">
+            <div class="lbl">{{ r.labels[c] }}</div>
+            <div class="bar-track"><div class="bar-fill" style="width: {{ v }}%"></div><div class="bar-lobby" style="left: calc({{ lv }}% - 1px)"></div></div>
+            <div class="bar-val">{{ '%.0f'|format(v) }}%</div>
+          </div>
+        {% endfor %}
+        </div>
+        <div class="key"><span><i style="width:14px;height:8px;border-radius:2px;background:var(--accent)"></i>Você</span>
+          <span><i style="width:2px;height:12px;background:var(--ink);opacity:.8"></i>Média do lobby</span></div>
+      </div>
+    </div>
+
+    {% if not r.scene and p.worst_moments %}
+    <div class="card">
+      <h3 class="section-title">Momentos para rever</h3>
+      <div class="tbl"><table>
+        <tr><th>Round</th><th>Arma</th><th>Erro</th><th class="n">Vel. / limite</th><th>Morreu em 2 s</th><th>Console</th></tr>
+        {% for m in p.worst_moments %}
+        <tr><td class="num">{{ m.round }}</td><td>{{ m.weapon }}</td><td>{{ m.label }}</td>
+          <td class="n">{{ m.speed }} / {{ m.accurate_speed }}</td><td>{{ 'sim' if m.died_after else '' }}</td><td><code>{{ m.console }}</code></td></tr>
+        {% endfor %}
+      </table></div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h3 class="section-title">Por arma</h3>
+      <div class="tbl"><table>
+        <tr><th>Arma</th><th class="n">Tiros</th><th class="n">1º tiros</th><th class="n">Acerto do 1º</th><th class="n">1º em movimento</th></tr>
+        {% for w in p.weapons %}
+        <tr><td>{{ w.weapon }}</td><td class="n">{{ w.shots }}</td><td class="n">{{ w.first_shots }}</td>
+          <td class="n">{{ fmt(w.first_shot_accuracy) }}</td><td class="n">{{ fmt(w.moving_first_pct) }}</td></tr>
+        {% endfor %}
+      </table></div>
+    </div>
+  </section>
+  {% endfor %}
+
+  <p class="foot">Velocidades em unidades/s. Um tiro é preciso abaixo de {{ (r.config.accurate_speed_ratio*100)|round|int }}% da velocidade máxima da arma.
+  Counter-strafe é parar em até {{ r.config.counter_strafe_max_ticks }} ticks (~{{ (r.config.counter_strafe_max_ticks*15.6)|round|int }} ms).
+  A demo é gravada a 64 ticks, então 1 tick (~16 ms) é o limite da precisão.
+  {% if r.scene %}O mapa é desenhado com as posições por onde os jogadores passaram nesta partida.{% endif %}</p>
+</main>
+
+{% if r.scene %}<script id="scene-data" type="application/json">{{ scene_json|safe }}</script>{% endif %}
+<script id="report-meta" type="application/json">{{ meta_json|safe }}</script>
+
+<script>
+(function () {
+  const sel = document.getElementById('sel');
+  if (sel) sel.addEventListener('change', () => {
+    document.querySelectorAll('.p-hero, .p-detail').forEach(s => s.classList.toggle('active', s.dataset.idx === sel.value));
+    window.dispatchEvent(new CustomEvent('playerchange', { detail: sel.value }));
+  });
+})();
+</script>
+
+{% if r.scene %}
+{% raw %}
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const SCENE = JSON.parse(document.getElementById('scene-data').textContent);
+const META = JSON.parse(document.getElementById('report-meta').textContent);
+const L = SCENE.layout, MISSING = L.missing;
+const S = 1 / 100, EYE = 64, TICK_MS = 1000 / 64;
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const toV = (x, y, z, out = new THREE.Vector3()) => out.set(x * S, z * S, -y * S);   // CS (Z-cima) -> three (Y-cima)
+
+const SEV = { PARADO: 'good', COUNTER_STRAFE: 'good', PAROU_DEVAGAR: 'warning', ATIROU_CEDO: 'critical', EM_MOVIMENTO: 'critical', NO_AR: 'critical' };
+const SEV_HEX = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b' };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const $ = id => document.getElementById(id);
+const stage = $('stage'), tip = $('tip');
+
+async function unpack(b64) {
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Int16Array(await new Response(stream).arrayBuffer());
+}
+
+try { await main(); } catch (err) { console.error(err); $('fallback').style.display = 'grid'; }
+
+async function main() {
+  const [mapData, blob] = await Promise.all([unpack(SCENE.map.data), unpack(SCENE.blob)]);
+  const F = Object.fromEntries(SCENE.shot_fields.map((f, i) => [f, i]));
+  const shots = SCENE.shots.map((a, i) => {
+    const o = { i }; for (const k in F) o[k] = a[F[k]];
+    o.cat = SCENE.categories[o.category]; o.sev = SEV[o.cat];
+    o.playerKey = SCENE.players[o.player].key; o.playerName = SCENE.players[o.player].name;
+    o.weaponName = SCENE.weapons[o.weapon];
+    return o;
+  });
+
+  // ---------- Renderer ----------
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 400);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.dampingFactor = 0.09;
+  controls.maxPolarAngle = Math.PI * 0.47; controls.minDistance = 1.2; controls.maxDistance = 110;
+  scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.3); sun.position.set(20, 40, 10); scene.add(sun);
+
+  // ---------- Mapa: pontos redondos com borda suave (shader) ----------
+  const n = SCENE.map.n, bmin = SCENE.map.bounds.min, bmax = SCENE.map.bounds.max;
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), dens = new Float32Array(n);
+  const zr = Math.max(1, bmax[2] - bmin[2]);
+  const lo = new THREE.Color('#17324f'), hi = new THREE.Color('#9cc8ff'), c = new THREE.Color(), v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const x = mapData[i * 4], y = mapData[i * 4 + 1], z = mapData[i * 4 + 2];
+    toV(x, y, z, v); pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
+    c.copy(lo).lerp(hi, Math.pow((z - bmin[2]) / zr, 0.8));
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    dens[i] = mapData[i * 4 + 3] / 255;
+  }
+  const mapGeo = new THREE.BufferGeometry();
+  mapGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  mapGeo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+  mapGeo.setAttribute('aDens', new THREE.BufferAttribute(dens, 1));
+  const mapMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uSize: { value: SCENE.map.voxel * S }, uScale: { value: 400 }, uDim: { value: 1 } },
+    vertexShader: `
+      attribute vec3 aColor; attribute float aDens;
+      uniform float uSize; uniform float uScale;
+      varying vec3 vColor; varying float vA;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(uSize * uScale / -mv.z, 1.5, 9.0);
+        float fog = 1.0 - smoothstep(30.0, 90.0, -mv.z);
+        vColor = aColor; vA = (0.28 + 0.72 * aDens) * (0.25 + 0.75 * fog);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform float uDim; varying vec3 vColor; varying float vA;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        gl_FragColor = vec4(vColor, smoothstep(0.5, 0.32, d) * vA * uDim);
+      }`,
+  });
+  scene.add(new THREE.Points(mapGeo, mapMat));
+  mapGeo.computeBoundingBox();
+  const center = new THREE.Vector3(), size = new THREE.Vector3();
+  mapGeo.boundingBox.getCenter(center); mapGeo.boundingBox.getSize(size);
+  const span = Math.max(size.x, size.z);
+
+  // ---------- Câmera ----------
+  let fly = null;
+  function flyTo(target, camPos, ms) {
+    if (REDUCED || !ms) { controls.target.copy(target); camera.position.copy(camPos); fly = null; return; }
+    fly = { t0: performance.now(), ms, fromT: controls.target.clone(), toT: target.clone(), fromC: camera.position.clone(), toC: camPos.clone() };
+  }
+  const overviewPose = () => [center.clone(), center.clone().add(new THREE.Vector3(span * 0.08, span * 0.95, span * 0.52))];
+  $('recenter').addEventListener('click', () => { const [t, p] = overviewPose(); flyTo(t, p, 600); });
+
+  // ---------- Tiros ----------
+  const rec = i => blob.subarray(i * L.record_len, (i + 1) * L.record_len);
+  const SHOT_IDX = (0 - L.trail_offsets[0]) / L.trail_offsets[1];
+  const shotPos = (s, out = new THREE.Vector3()) => { const r = rec(s.record), b = SHOT_IDX * 5; return toV(r[b], r[b + 1], r[b + 2] + 36, out); };
+  const inst = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial(), shots.length);
+  inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(inst);
+  const halo = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.31, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false }));
+  halo.rotation.x = -Math.PI / 2; halo.visible = false; scene.add(halo);
+
+  const filters = { sev: new Set(['good', 'warning', 'critical']), round: 0, player: null };
+  let mine = [], visible = [], sel = null, tab = 'worst';
+  const dummy = new THREE.Object3D(), tmpC = new THREE.Color();
+
+  function paintShots() {
+    const vis = new Set(visible);
+    shots.forEach((s, i) => {
+      const on = vis.has(i);
+      shotPos(s, dummy.position);
+      dummy.scale.setScalar(on ? (s.hit ? 0.16 : 0.095) * (sel && sel.s.i === i ? 1.25 : 1) : 0.0001);
+      dummy.updateMatrix(); inst.setMatrixAt(i, dummy.matrix);
+      tmpC.set(SEV_HEX[s.sev]);
+      if (!s.hit) tmpC.multiplyScalar(0.72);
+      if (sel && sel.s.i !== i) tmpC.multiplyScalar(0.32);   // escurece o resto para focar
+      inst.setColorAt(i, tmpC);
+    });
+    inst.instanceMatrix.needsUpdate = true; inst.instanceColor.needsUpdate = true;
+    mapMat.uniforms.uDim.value = sel ? 0.7 : 1;
+  }
+  function applyFilters() {
+    visible = mine.filter(i => filters.sev.has(shots[i].sev) && (!filters.round || shots[i].round === filters.round));
+    paintShots(); renderList(); renderRounds();
+  }
+
+  // ---------- Lista do painel ----------
+  const listEl = $('list');
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  function rowFor(s) {
+    const li = mk('li');
+    const b = mk('button', 'row press'); b.type = 'button';
+    if (sel && sel.s.i === s.i) b.setAttribute('aria-current', 'true');
+    const main = mk('span', 'main');
+    const t1 = mk('span', 't1'); const dot = mk('span', 'dot'); dot.style.background = SEV_HEX[s.sev];
+    t1.append(dot, mk('span', 'txt', META.labels[s.cat]));
+    main.append(t1, mk('span', 't2', `${s.weaponName} · ${s.hit ? `acertou ${s.damage}` : 'errou'}`));
+    const spd = mk('span', 'spd', `${s.speed}/${s.accurate_speed}`);
+    if (s.died_after) spd.append(mk('span', 'died', 'morreu'));
+    b.append(mk('span', 'rnd', 'R' + s.round), main, spd);
+    b.addEventListener('click', () => select(s.i, { via: 'pointer' }));
+    li.append(b); return li;
+  }
+  function currentList() {
+    if (tab === 'worst') {
+      const w = META.worst[META.players.indexOf(filters.player)] || [];
+      return w.map(t => shots.find(s => s.playerKey === filters.player && s.tick === t)).filter(Boolean);
+    }
+    return visible.map(i => shots[i]).sort((a, b) => a.tick - b.tick);
+  }
+  function renderList() {
+    const items = currentList();
+    $('listHead').textContent = tab === 'worst'
+      ? 'Tiros imprecisos que erraram. Os que custaram a vida vêm primeiro.'
+      : `${plural(items.length, 'primeiro tiro', 'primeiros tiros')}${filters.round ? ` no round ${filters.round}` : ''}, em ordem.`;
+    listEl.replaceChildren(...items.map(rowFor));
+    if (!items.length) listEl.append(mk('li', 'empty', tab === 'worst' ? 'Nenhum tiro impreciso que errou. Bom sinal.' : 'Nenhum tiro com esses filtros.'));
+  }
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+    tab = t.dataset.tab;
+    document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
+    renderList(); listEl.scrollTop = 0;
+  }));
+
+  // ---------- Faixa de rounds ----------
+  const roundsEl = $('rounds');
+  function renderRounds() {
+    const per = Array.from({ length: META.rounds + 1 }, () => ({ good: 0, warning: 0, critical: 0 }));
+    mine.forEach(i => { const s = shots[i]; if (s.round <= META.rounds) per[s.round][s.sev]++; });
+    const all = mk('button', 'all press', 'Todos'); all.type = 'button'; all.setAttribute('aria-pressed', !filters.round);
+    all.addEventListener('click', () => { filters.round = 0; applyFilters(); });
+    const btns = [all];
+    for (let r = 1; r <= META.rounds; r++) {
+      const p = per[r], tot = p.good + p.warning + p.critical;
+      const b = mk('button', 'rbtn press'); b.type = 'button';
+      b.setAttribute('aria-pressed', filters.round === r); b.disabled = tot === 0;
+      b.title = tot ? `Round ${r}: ${plural(tot, 'primeiro tiro', 'primeiros tiros')}, ${p.critical} ${p.critical === 1 ? 'impreciso' : 'imprecisos'}` : `Round ${r}: sem tiros`;
+      b.setAttribute('aria-label', b.title);
+      const bars = mk('span', 'bars');
+      ['good', 'warning', 'critical'].forEach(k => { for (let j = 0; j < Math.min(p[k], 6); j++) { const sp = mk('span'); sp.style.background = SEV_HEX[k]; bars.append(sp); } });
+      b.append(bars, mk('span', 'n', String(r)));
+      b.addEventListener('click', () => { filters.round = filters.round === r ? 0 : r; applyFilters(); });
+      btns.push(b);
+    }
+    roundsEl.replaceChildren(...btns);
+  }
+
+  // ---------- Filtros por situação ----------
+  document.querySelectorAll('.chip-toggle').forEach(ch => ch.addEventListener('click', () => {
+    const on = ch.getAttribute('aria-pressed') !== 'true';
+    ch.setAttribute('aria-pressed', on);
+    on ? filters.sev.add(ch.dataset.sev) : filters.sev.delete(ch.dataset.sev);
+    applyFilters();
+  }));
+
+  // ---------- Painel: troca de vista ----------
+  function showView(which, dir) {
+    const show = which === 'detail' ? $('vDetail') : $('vList'), hide = which === 'detail' ? $('vList') : $('vDetail');
+    hide.hidden = true; show.hidden = false;
+    show.classList.remove('enter-fwd', 'enter-back');
+    if (dir) { void show.offsetWidth; show.classList.add(dir === 'fwd' ? 'enter-fwd' : 'enter-back'); }
+  }
+  $('back').addEventListener('click', () => deselect('pointer'));
+
+  // ---------- Replay ----------
+  const replay = new THREE.Group(); scene.add(replay);
+  const capsule = new THREE.CapsuleGeometry(0.15, 0.42, 4, 12);
+  const meMesh = new THREE.Mesh(capsule, new THREE.MeshStandardMaterial({ color: 0xf2f6ff, emissive: 0x3987e5, emissiveIntensity: 0.45, roughness: 0.5 }));
+  const enemyMat = new THREE.MeshStandardMaterial({ color: 0xe66767, emissive: 0x5a1010, emissiveIntensity: 0.6, roughness: 0.6 });
+  const victimMat = new THREE.MeshStandardMaterial({ color: 0xfab219, emissive: 0x5a3e00, emissiveIntensity: 0.7, roughness: 0.6 });
+  const enemyMeshes = Array.from({ length: L.max_enemies }, () => new THREE.Mesh(capsule, enemyMat));
+  const aimGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+  const aimLine = new THREE.Line(aimGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 }));
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 }));
+  const crumbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial(), L.trail_n);
+  let crumbInfo = [], trailLine = null;
+  let tTick = 0, playing = false, rate = 0.5, lastNow = 0;
+  const T0 = L.trail_offsets[0], T1 = L.trail_offsets[0] + (L.trail_n - 1) * L.trail_offsets[1];
+
+  function sampleTrail(r, tick, outPos, outAim) {
+    const f = (tick - T0) / L.trail_offsets[1];
+    const i0 = Math.max(0, Math.min(L.trail_n - 1, Math.floor(f))), i1 = Math.min(L.trail_n - 1, i0 + 1), a = f - i0;
+    const g = (i, k) => r[i * 5 + k];
+    if (g(i0, 0) === MISSING) return false;
+    const lerp = k => g(i0, k) + (g(i1, k) === MISSING ? 0 : (g(i1, k) - g(i0, k)) * a);
+    toV(lerp(0), lerp(1), lerp(2), outPos);
+    if (outAim) {
+      const y0 = g(i0, 3) / 100; let dy = g(i1, 3) / 100 - y0;
+      if (dy > 180) dy -= 360; if (dy < -180) dy += 360;
+      outAim.yaw = (y0 + dy * a) * Math.PI / 180;
+      outAim.pitch = (g(i0, 4) / 100 + (g(i1, 4) - g(i0, 4)) / 100 * a) * Math.PI / 180;
+    }
+    return true;
+  }
+  function sampleEnemy(r, slot, tick, out) {
+    const base = L.trail_n * 5 + L.speed_n + slot * L.enemy_n * 3;
+    const f = (tick - L.enemy_offsets[0]) / L.enemy_offsets[1];
+    const i0 = Math.max(0, Math.min(L.enemy_n - 1, Math.floor(f))), i1 = Math.min(L.enemy_n - 1, i0 + 1), a = f - i0;
+    const g = (i, k) => r[base + i * 3 + k];
+    if (g(i0, 0) === MISSING) return false;
+    const b = g(i1, 0) === MISSING ? i0 : i1;
+    toV(g(i0, 0) + (g(b, 0) - g(i0, 0)) * a, g(i0, 1) + (g(b, 1) - g(i0, 1)) * a, g(i0, 2) + (g(b, 2) - g(i0, 2)) * a, out);
+    return true;
+  }
+  function buildTrail(s, r) {
+    if (trailLine) trailLine.geometry.dispose();
+    const pts = [], p = new THREE.Vector3();
+    const good = new THREE.Color(SEV_HEX.good), bad = new THREE.Color(SEV_HEX.critical);
+    crumbInfo = [];
+    for (let i = 0; i < L.trail_n; i++) {
+      const tick = T0 + i * L.trail_offsets[1];
+      if (r[i * 5] === MISSING) { crumbInfo.push(null); continue; }
+      toV(r[i * 5], r[i * 5 + 1], r[i * 5 + 2] + 6, p);
+      let spd = 0;
+      if (i > 0 && r[(i - 1) * 5] !== MISSING) spd = Math.hypot(r[i * 5] - r[(i - 1) * 5], r[i * 5 + 1] - r[(i - 1) * 5 + 1]) * 64 / L.trail_offsets[1];
+      pts.push(p.x, p.y, p.z);
+      crumbInfo.push({ tick, pos: p.clone(), color: (spd > s.accurate_speed ? bad : good).clone() });
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    trailLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xb9b8b1, transparent: true, opacity: 0.3 }));
+  }
+  function updateCrumbs() {
+    const d = new THREE.Object3D(), cc = new THREE.Color();
+    crumbInfo.forEach((ci, i) => {
+      if (!ci) { d.scale.setScalar(0.0001); d.updateMatrix(); crumbs.setMatrixAt(i, d.matrix); return; }
+      const past = ci.tick <= tTick;
+      d.position.copy(ci.pos); d.scale.setScalar(past ? 1 : 0.55); d.updateMatrix(); crumbs.setMatrixAt(i, d.matrix);
+      cc.copy(ci.color).multiplyScalar(past ? 1 : 0.3); crumbs.setColorAt(i, cc);
+    });
+    crumbs.instanceMatrix.needsUpdate = true; if (crumbs.instanceColor) crumbs.instanceColor.needsUpdate = true;
+  }
+
+  function select(i, { via = 'pointer' } = {}) {
+    const s = shots[i], r = rec(s.record), wasOpen = !!sel;
+    sel = { s, r };
+    replay.clear();
+    enemyMeshes.forEach((m, k) => { m.material = k === s.victim_slot ? victimMat : enemyMat; });
+    buildTrail(s, r);
+    replay.add(meMesh, aimLine, flash, crumbs, trailLine, ...enemyMeshes);
+    shotPos(s, halo.position); halo.position.y -= 0.34; halo.visible = true;
+    const p = new THREE.Vector3(), aim = {};
+    sampleTrail(r, 0, p, aim);
+    const dir = new THREE.Vector3(Math.cos(aim.yaw), 0, -Math.sin(aim.yaw));
+    const target = p.clone().addScaledVector(dir, 2.5).add(new THREE.Vector3(0, 0.4, 0));
+    const camPos = p.clone().addScaledVector(dir, -5.5).add(new THREE.Vector3(0, 4.2, 0));
+    flyTo(target, camPos, via === 'keyboard' ? 0 : 520);            // teclado nunca anima
+    setTime(T0);
+    playing = !REDUCED; updatePlayBtn();
+    renderDetail(s, r);
+    showView('detail', wasOpen || via === 'keyboard' ? null : 'fwd');
+    paintShots();
+  }
+  function deselect(via) {
+    sel = null; playing = false; replay.clear(); halo.visible = false; chart = null;
+    paintShots(); renderList();
+    showView('list', via === 'keyboard' ? null : 'back');
+  }
+
+  function setTime(tick) {
+    tTick = Math.max(T0, Math.min(T1, tick));
+    if (!sel) return;
+    const { s, r } = sel, p = new THREE.Vector3(), aim = {};
+    if (sampleTrail(r, tTick, p, aim)) {
+      meMesh.visible = true; meMesh.position.copy(p).add(new THREE.Vector3(0, 0.36, 0));
+      const eye = p.clone().add(new THREE.Vector3(0, EYE * S, 0));
+      const d = new THREE.Vector3(Math.cos(aim.pitch) * Math.cos(aim.yaw), -Math.sin(aim.pitch), -Math.cos(aim.pitch) * Math.sin(aim.yaw));
+      const end = eye.clone().addScaledVector(d, 9);
+      aimGeo.attributes.position.setXYZ(0, eye.x, eye.y, eye.z); aimGeo.attributes.position.setXYZ(1, end.x, end.y, end.z);
+      aimGeo.attributes.position.needsUpdate = true; flash.position.copy(eye);
+    } else meMesh.visible = false;
+    const k = Math.max(0, 1 - Math.abs(tTick) / 6);
+    flash.material.opacity = k; flash.scale.setScalar(1 + (1 - k) * 0.8);
+    const firing = tTick >= 0 && tTick < 8;
+    aimLine.material.color.set(firing ? SEV_HEX[s.sev] : 0xffffff); aimLine.material.opacity = firing ? 1 : 0.55;
+    enemyMeshes.forEach((m, slot) => { const ok = sampleEnemy(r, slot, tTick, m.position); m.visible = ok; if (ok) m.position.y += 0.36; });
+    $('scrub').value = Math.round((tTick - T0) / (T1 - T0) * 1000);
+    $('tlabel').textContent = `${tTick > 0 ? '+' : ''}${Math.round(tTick * TICK_MS)} ms`;
+    updateCrumbs(); drawPlayhead();
+  }
+
+  // ---------- Detalhe ----------
+  const fmtMs = t => t == null ? '—' : `${Math.round(t * TICK_MS)} ms`;
+  function fact(k, val, tone) {
+    const d = mk('div', 'fact'); const b = mk('div', 'v' + (tone ? ' ' + tone : ''), val); b.title = val;
+    d.append(mk('div', 'k', k), b); return d;
+  }
+  function renderDetail(s, r) {
+    const sev = $('dSev'); sev.className = 'sev ' + s.sev; sev.textContent = META.labels[s.cat];
+    $('dTitle').textContent = `Round ${s.round} · ${s.weaponName}`;
+    $('dSub').textContent = `${s.playerName} · tick ${s.tick}` + (s.died_after ? ' · morreu nos 2 s seguintes' : '');
+    const over = s.speed > s.accurate_speed;
+    $('dFacts').replaceChildren(
+      fact('Velocidade no tiro', `${s.speed} u/s`, over ? 'bad' : 'good'),
+      fact('Limite de precisão', `${s.accurate_speed} u/s`),
+      fact('Tempo para parar', fmtMs(s.stop_ticks)),
+      fact('Espera após parar', fmtMs(s.wait_ticks)),
+      fact('Resultado', s.hit ? `acertou · ${s.damage}${s.headshot ? ' · HS' : ''}` : 'errou', s.hit ? 'good' : null),
+      fact('Inimigos vivos', String(countEnemies(r))));
+    const cmd = `demo_gototick ${Math.max(0, s.tick - 128)}`;
+    $('dCmd').textContent = cmd; $('dCopy').dataset.cmd = cmd;
+    drawChart(s, r);
+  }
+  function countEnemies(r) {
+    let k = 0; const iShot = (0 - L.enemy_offsets[0]) / L.enemy_offsets[1];
+    for (let j = 0; j < L.max_enemies; j++) if (r[L.trail_n * 5 + L.speed_n + j * L.enemy_n * 3 + iShot * 3] !== MISSING) k++;
+    return k;
+  }
+  $('dCopy').addEventListener('click', async e => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(b.dataset.cmd); }
+    catch { const rg = document.createRange(); rg.selectNodeContents($('dCmd')); getSelection().removeAllRanges(); getSelection().addRange(rg); }
+    b.classList.add('done'); b.setAttribute('aria-label', 'Copiado');
+    clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove('done'); b.setAttribute('aria-label', 'Copiar comando'); }, 1400);
+  });
+
+  // ---------- Gráfico de velocidade ----------
+  const NS = 'http://www.w3.org/2000/svg', CW = 340, CH = 120, PAD = { l: 30, r: 6, t: 8, b: 20 };
+  let chart = null;
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.appendChild(e); return e; };
+  function drawChart(s, r) {
+    const base = L.trail_n * 5, t0 = L.speed_offsets[0];
+    const data = []; for (let i = 0; i < L.speed_n; i++) { const vv = r[base + i]; if (vv !== MISSING) data.push([t0 + i, vv]); }
+    const ymax = Math.max(s.max_speed, ...data.map(d => d[1])) * 1.06;
+    const xmin = t0, xmax = t0 + L.speed_n - 1;
+    const X = t => PAD.l + (t - xmin) / (xmax - xmin) * (CW - PAD.l - PAD.r);
+    const Y = val => CH - PAD.b - val / ymax * (CH - PAD.t - PAD.b);
+    const svg = el('svg', { viewBox: `0 0 ${CW} ${CH}`, role: 'img', 'aria-label': `Velocidade antes do tiro: ${s.speed} u/s no tiro, limite ${s.accurate_speed} u/s` });
+    const txt = (x, y, t, anchor, fill = '#85847e') => { el('text', { x, y, 'text-anchor': anchor, fill, 'font-size': 9.5, 'font-family': 'ui-monospace, monospace' }, svg).textContent = t; };
+    [0, 100, 200].filter(y => y < ymax).forEach(y => {
+      el('line', { x1: PAD.l, x2: CW - PAD.r, y1: Y(y), y2: Y(y), stroke: 'rgba(255,255,255,0.06)' }, svg);
+      txt(PAD.l - 6, Y(y) + 3.5, y, 'end');
+    });
+    [-750, -500, -250].forEach(ms => { const tk = ms / TICK_MS; if (tk >= xmin) txt(X(tk), CH - 5, ms, 'middle'); });
+    txt(X(0), CH - 5, 'tiro', 'middle', '#b9b8b1');
+    el('rect', { x: PAD.l, y: PAD.t, width: CW - PAD.l - PAD.r, height: Math.max(0, Y(s.accurate_speed) - PAD.t), fill: '#d03b3b', opacity: 0.08 }, svg);
+    el('line', { x1: PAD.l, x2: CW - PAD.r, y1: Y(s.accurate_speed), y2: Y(s.accurate_speed), stroke: '#b9b8b1', 'stroke-dasharray': '3 3', opacity: 0.8 }, svg);
+    txt(PAD.l + 4, Y(s.accurate_speed) - 4, `limite ${s.accurate_speed}`, 'start', '#b9b8b1');
+    el('line', { x1: X(0), x2: X(0), y1: PAD.t, y2: CH - PAD.b, stroke: 'rgba(255,255,255,0.18)' }, svg);
+    if (data.length) {
+      const d = data.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join('');
+      el('path', { d: d + `L${X(data.at(-1)[0]).toFixed(1)},${Y(0)}L${X(data[0][0]).toFixed(1)},${Y(0)}Z`, fill: 'rgba(57,135,229,0.12)' }, svg);
+      el('path', { d, fill: 'none', stroke: '#3987e5', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+      const sp = data.find(p => p[0] === 0);
+      if (sp) el('circle', { cx: X(0), cy: Y(sp[1]), r: 4.5, fill: SEV_HEX[s.sev], stroke: '#141518', 'stroke-width': 2 }, svg);
+    }
+    const ph = el('line', { x1: 0, x2: 0, y1: PAD.t, y2: CH - PAD.b, stroke: '#f2f1ee', opacity: 0 }, svg);
+    const hv = el('line', { x1: 0, x2: 0, y1: PAD.t, y2: CH - PAD.b, stroke: '#b9b8b1', opacity: 0 }, svg);
+    const hit = el('rect', { x: PAD.l, y: 0, width: CW - PAD.l - PAD.r, height: CH, fill: 'transparent', style: 'cursor: crosshair' }, svg);
+    const tickAt = e => { const bx = svg.getBoundingClientRect(); return xmin + ((e.clientX - bx.left) / bx.width * CW - PAD.l) / (CW - PAD.l - PAD.r) * (xmax - xmin); };
+    const resting = `${s.speed} u/s no tiro`;
+    hit.addEventListener('pointermove', e => {
+      const tk = Math.round(tickAt(e)), p = data.find(q => q[0] === tk); if (!p) return;
+      hv.setAttribute('x1', X(tk)); hv.setAttribute('x2', X(tk)); hv.setAttribute('opacity', 0.6);
+      $('dChartVal').textContent = `${tk > 0 ? '+' : ''}${Math.round(tk * TICK_MS)} ms · ${p[1]} u/s`;
+    });
+    hit.addEventListener('pointerleave', () => { hv.setAttribute('opacity', 0); $('dChartVal').textContent = resting; });
+    hit.addEventListener('pointerdown', e => { playing = false; updatePlayBtn(); setTime(tickAt(e)); });
+    $('chart').replaceChildren(svg);
+    $('dChartVal').textContent = resting;
+    chart = { ph, X, xmin, xmax };
+  }
+  function drawPlayhead() {
+    if (!chart) return;
+    const inside = tTick >= chart.xmin && tTick <= chart.xmax;
+    chart.ph.setAttribute('opacity', inside ? 0.85 : 0);
+    if (inside) { chart.ph.setAttribute('x1', chart.X(tTick)); chart.ph.setAttribute('x2', chart.X(tTick)); }
+  }
+
+  // ---------- Controles do replay ----------
+  const playBtn = $('play');
+  function updatePlayBtn() {
+    playBtn.querySelector('use').setAttribute('href', playing ? '#i-pause' : '#i-play');
+    playBtn.setAttribute('aria-label', playing ? 'Pausar' : 'Reproduzir');
+  }
+  playBtn.addEventListener('click', () => { if (!sel) return; if (!playing && tTick >= T1) setTime(T0); playing = !playing; updatePlayBtn(); });
+  $('scrub').addEventListener('input', e => { playing = false; updatePlayBtn(); setTime(T0 + e.target.value / 1000 * (T1 - T0)); });
+  document.querySelectorAll('[data-rate]').forEach(b => {
+    b.setAttribute('aria-pressed', +b.dataset.rate === rate);
+    b.addEventListener('click', () => { rate = +b.dataset.rate; document.querySelectorAll('[data-rate]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+  });
+  function step(dir, via) {
+    const order = visible.slice().sort((a, b) => shots[a].tick - shots[b].tick);
+    if (!order.length) return;
+    let k = sel ? order.indexOf(sel.s.i) : -1;
+    k = k < 0 ? (dir > 0 ? 0 : order.length - 1) : (k + dir + order.length) % order.length;
+    select(order[k], { via });
+  }
+  $('prevShot').addEventListener('click', () => step(-1, 'pointer'));
+  $('nextShot').addEventListener('click', () => step(1, 'pointer'));
+  window.addEventListener('keydown', e => {
+    if (e.target.closest('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); step(1, 'keyboard'); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1, 'keyboard'); }
+    else if (e.key === 'Escape' && sel) deselect('keyboard');
+    else if (e.key === ' ' && sel && !e.target.closest('button')) { e.preventDefault(); playBtn.click(); }
+  });
+
+  function setPlayer(idx) {
+    filters.player = META.players[+idx]; filters.round = 0;
+    mine = shots.filter(s => s.playerKey === filters.player).map(s => s.i);
+    if (sel) deselect('keyboard');
+    applyFilters();
+  }
+  window.addEventListener('playerchange', e => setPlayer(e.detail));
+
+  // ---------- Hover / clique no mapa ----------
+  const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+  let down = null, lastRay = 0;
+  function pick(e) {
+    const b = renderer.domElement.getBoundingClientRect();
+    mouse.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
+    ray.setFromCamera(mouse, camera);
+    const vis = new Set(visible);
+    const h = ray.intersectObject(inst, false).find(x => vis.has(x.instanceId));
+    return h ? h.instanceId : null;
+  }
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    const now = performance.now(); if (now - lastRay < 40) return; lastRay = now;
+    const i = pick(e);
+    if (i == null) { tip.style.display = 'none'; renderer.domElement.style.cursor = ''; return; }
+    const s = shots[i], b = stage.getBoundingClientRect();
+    tip.textContent = `R${s.round} · ${s.weaponName} · ${META.labels[s.cat]} · ${s.hit ? 'acertou' : 'errou'}`;
+    tip.style.left = (e.clientX - b.left) + 'px'; tip.style.top = (e.clientY - b.top) + 'px'; tip.style.display = 'block';
+    renderer.domElement.style.cursor = 'pointer';
+  });
+  renderer.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+  renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+    const i = pick(e); if (i != null) select(i, { via: 'pointer' });
+  });
+
+  // ---------- Loop ----------
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    mapMat.uniforms.uScale.value = h * renderer.getPixelRatio() / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  }
+  new ResizeObserver(resize).observe(stage); resize();
+  const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;   // ease-in-out: movimento na tela
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = lastNow ? Math.min(0.1, (now - lastNow) / 1000) : 0; lastNow = now;
+    if (fly) {
+      const k = Math.min(1, (now - fly.t0) / fly.ms), e = ease(k);
+      controls.target.lerpVectors(fly.fromT, fly.toT, e); camera.position.lerpVectors(fly.fromC, fly.toC, e);
+      if (k >= 1) fly = null;
+    }
+    if (sel && playing) { setTime(tTick + dt * 64 * rate); if (tTick >= T1) { playing = false; updatePlayBtn(); } }
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  setPlayer($('sel') ? $('sel').value : 0);
+  { const [t, p] = overviewPose(); flyTo(t, p, 0); }
+  requestAnimationFrame(animate);
+}
+</script>
+{% endraw %}
+{% endif %}
+</body>
+</html>

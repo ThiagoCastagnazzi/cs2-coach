@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+demos/*.dem
+reports/*
+!reports/.gitkeep
+.pytest_cache/
+maps/*.cs2map
+tools/
+jogador.txt

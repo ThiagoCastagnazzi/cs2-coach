@@ -1,0 +1,428 @@
+# CS2 Coach
+
+Ferramenta que lê **demos de CS2 (.dem)** e aponta **erros mecânicos** do jogador:
+atirar em movimento, counter-strafe, timing de tiro, spray, crosshair placement,
+peeks e sensibilidade. O objetivo é virar um "coach" automático: métricas
+objetivas, comparação com o lobby e com pros, e feedback em linguagem natural
+com o comando exato para rever cada erro dentro do jogo.
+
+Este arquivo é a fonte de verdade do projeto: arquitetura, decisões, como rodar
+e o roadmap. **Mantenha-o atualizado a cada fase entregue.**
+
+---
+
+## Status
+
+| Fase | Escopo | Status |
+|---|---|---|
+| 1 | Parser + movimento no tiro / counter-strafe + acerto do 1º tiro + relatório | ✅ pronta |
+| 1.5 | Relatório com **mapa 3D (three.js) + replay** de cada primeiro tiro | ✅ pronta |
+| 1.6 | **Visualizador de demo** no navegador com o mapa real do seu CS2, visão do jogador e modo **"Meus erros"** | ✅ pronta |
+| 2 | Crosshair placement + spray control | ⏳ próxima |
+| 3 | Visibilidade, duelos e peeks (aberturas de pixel, wide swing, jiggle) | 🔜 |
+| 4 | Sensibilidade + benchmark com demos de pro + modelo de chance de vencer duelo | 🔜 |
+| 5 | Coach com LLM + download automático das demos + histórico multi-partida | 🔜 |
+
+---
+
+## Como rodar (Windows)
+
+### Requisitos
+- Python **3.10+** ([python.org](https://www.python.org/downloads/), marque *Add python.exe to PATH*)
+- Uma demo de CS2 (`.dem`)
+
+### Instalação (uma vez)
+Dê dois cliques em **`setup.bat`**. Ele cria o ambiente virtual `.venv` e instala tudo.
+
+Ou manualmente, no terminal, dentro da pasta do projeto:
+```bat
+py -3 -m venv .venv
+.venv\Scripts\activate
+pip install -e ".[dev]"
+```
+
+### Analisar uma demo
+1. Copie a demo para a pasta **`demos\`**.
+2. Dê dois cliques em **`analisar.bat`**. Ele analisa a demo mais recente e abre o relatório no navegador.
+   Você também pode **arrastar um `.dem` em cima do `analisar.bat`**.
+
+Pela linha de comando (com o `.venv` ativado):
+```bat
+cs2coach players demos\partida.dem                 :: lista nicks e SteamIDs
+cs2coach analyze demos\partida.dem -p "seu nick"    :: analisa só você
+cs2coach analyze demos\partida.dem --json --open    :: todos os jogadores + JSON + abre o HTML
+cs2coach analyze                                    :: usa a demo mais recente de demos\
+```
+
+| Opção | O que faz |
+|---|---|
+| `-p, --player` | nick (ou parte dele) ou SteamID64. Sem isso, analisa todos os 10 jogadores |
+| `-o, --out` | pasta de saída (padrão `reports\`) |
+| `--json` | salva também o resultado bruto em JSON |
+| `--open` | abre o HTML no navegador |
+| `--no-html` | não gera HTML |
+| `--no-3d` | HTML sem o mapa 3D / replay (arquivo bem menor) |
+| `--include-warmup` | inclui o aquecimento (padrão: ignora) |
+| `-q, --quiet` | não imprime o relatório no terminal |
+
+### Onde conseguir demos
+- **Premier/Competitivo (Valve):** no CS2, *Assistir → Suas partidas → baixar*. A demo fica em
+  `...\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo\replays\`.
+- **FACEIT:** na sala da partida, *Watch demo / Download*. Venha compactada (`.gz`/`.zst`):
+  descompacte antes (7-Zip resolve).
+- **Pros (para benchmark, Fase 4):** HLTV → página da partida → *GOTV Demo* (vem em `.rar`).
+
+### Visualizador de demo (o mapa de verdade + "Meus erros")
+Dê dois cliques em **`ver.bat`** (ou arraste uma `.dem` em cima dele). Ele abre o navegador em
+`http://127.0.0.1:8765` com a partida rodando no mapa 3D real, extraído do **seu** CS2.
+
+```bat
+cs2coach view demos\partida.dem -p "seu nick"   :: abre o visualizador
+cs2coach view --errors                          :: já abre com o painel "Meus erros"
+cs2coach map de_dust2 de_mirage                 :: só extrai mapas (cache em maps\)
+```
+
+- **Quem é você:** crie `jogador.txt` na pasta do projeto com seu nick ou SteamID64 na 1ª linha.
+  `analisar.bat` e `ver.bat` passam a usar isso quando não houver `--player`.
+- **Primeira vez em cada mapa:** o programa acha o CS2 (Steam), baixa o Source2Viewer-CLI para
+  `tools\` e exporta o mapa para `maps\<mapa>.cs2map` (~1 min, ~5 MB). Nas próximas vezes é instantâneo.
+  Se não achar o CS2: `--cs2 "...\Counter-Strike Global Offensive\game\csgo"`. Sem mapa, usa a nuvem de pontos.
+- **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
+  `1` visão do jogador · `2` câmera livre · `3` de cima · `X` raio-X · Esc fecha painel/cartão.
+- **Meus erros:** a lista (Para rever / Imprecisos / Todos) e os pontos vermelhos na linha do tempo.
+  Clicar num erro volta 2,5 s, mostra na **visão do jogador** em 0,5× (0,25× perto do tiro), **pausa no
+  tick do tiro** e abre um cartão com o que aconteceu, a velocidade × limite e um mini-gráfico.
+  "Ver de fora" troca para a câmera livre para ver a cena de cima/atrás.
+- O medidor de velocidade embaixo mostra a velocidade atual × o limite de precisão da arma na mão.
+
+### O relatório 3D
+O HTML abre com um **mapa 3D** da partida. O mapa é desenhado só com as posições por onde
+os jogadores passaram, sem precisar de arquivos do jogo. Nele aparecem os seus primeiros tiros:
+
+- **Cor** = situação do tiro: verde = preciso (parado/counter-strafe), amarelo = parada lenta,
+  vermelho = impreciso (atirou cedo, em movimento ou no ar). **Bola grande** = acertou, **pequena** = errou.
+- **Arraste** gira, **botão direito** move, **scroll** dá zoom. Filtros por situação e por round ficam no topo.
+- **Clique num tiro** (ou numa linha de "Momentos para rever") para abrir o **replay** dos 2 s antes:
+  trajeto colorido pela velocidade, linha de mira, inimigos vivos (a vítima em amarelo) e o
+  gráfico de velocidade × limite de precisão. Teclas: **← →** navegam entre tiros e **espaço** dá play/pausa.
+- O three.js vai **embutido** no HTML, então o relatório funciona offline e com duplo clique (file://).
+  É preciso um navegador com WebGL (Chrome, Edge e Firefox atuais têm).
+
+### Rever um erro no jogo
+O relatório traz, para cada erro, um comando como `demo_gototick 41895`. Abra a demo
+no CS2 (`playdemo replays/arquivo` ou pelo menu), abra o console e cole o comando:
+ele volta **2 s antes** do tiro. Em seguida use `spec_player "nick"` para ver pela visão do jogador.
+
+### Testes
+```bat
+.venv\Scripts\activate
+pytest
+```
+`tests/test_detectors.py` e `tests/test_replay.py` usam dados sintéticos (não precisam de demo). `tests/test_demo_real.py`
+roda automaticamente se houver alguma `.dem` em `demos\`.
+
+---
+
+## Arquitetura
+
+```
+ .dem ──► parsing.py ──► MatchData (DataFrames) ──► detectors/* ──► analysis.py ──► report/*
+          (demoparser2)   shots, hurts, deaths,       movimento,      métricas por     terminal
+                          speeds, ticks, players      acerto, ...     jogador +        HTML (+3D)
+                                                                       diagnóstico     JSON
+                                                          replay.py ──► scene (mapa + replays) ──┘
+```
+
+Princípios:
+1. **Só `parsing.py` conhece o demoparser2.** Todo o resto recebe DataFrames normalizados.
+   Se a biblioteca mudar (ou trocarmos por awpy/demoinfocs), só esse arquivo muda.
+2. **Detectores são funções puras sobre DataFrames.** Cada detector adiciona colunas aos
+   tiros (ou cria tabelas próprias, ex.: duelos). Isso deixa tudo testável com dados sintéticos.
+3. **Limiares ficam em `config.py`; dados de armas em `weapons.py`.** Nada de número mágico
+   espalhado no código.
+4. **`analysis.py` produz um dicionário serializável** (o "relatório"). Terminal, HTML e JSON
+   só apresentam esse dicionário. A futura API/LLM consome o mesmo JSON.
+5. **Nunca ler memória do jogo nem injetar nada** (risco de VAC). As fontes são demo,
+   arquivos de config e Game State Integration.
+
+### Estrutura de pastas
+```
+cs2-coach/
+├── CLAUDE.md               ← este arquivo
+├── README.md
+├── pyproject.toml          ← dependências e o comando `cs2coach`
+├── requirements.txt
+├── setup.bat / analisar.bat / jogadores.bat / ver.bat   ← atalhos para Windows
+├── publicar.bat            ← cria/atualiza o repositório privado no GitHub (git do Windows)
+├── jogador.txt             ← (opcional) seu nick ou SteamID64
+├── maps/                   ← mapas extraídos do seu CS2 (.cs2map; não versionar/redistribuir)
+├── tools/                  ← Source2Viewer-CLI baixado automaticamente
+├── demos/                  ← coloque as .dem aqui (ignorado pelo git)
+├── reports/                ← relatórios gerados (ignorado pelo git)
+├── src/cs2coach/
+│   ├── cli.py              ← comandos `players`, `analyze`, `view` e `map`
+│   ├── config.py           ← limiares (AnalysisConfig) e TICK_RATE
+│   ├── weapons.py          ← velocidade máxima e categoria de cada arma
+│   ├── parsing.py          ← .dem → MatchData
+│   ├── analysis.py         ← orquestra detectores, métricas, diagnóstico
+│   ├── replay.py           ← dados do mapa 3D e do replay do relatório (binário compacto)
+│   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
+│   ├── playback.py         ← partida inteira em frames (todos os jogadores) para o visualizador
+│   ├── viewer.py           ← servidor local (127.0.0.1) do visualizador
+│   ├── viewer_static/      ← index.html + app.js do visualizador (three.js)
+│   ├── detectors/
+│   │   ├── movement.py     ← movimento no tiro / counter-strafe / rajadas
+│   │   └── accuracy.py     ← liga tiro → dano; morreu logo depois?
+│   └── report/
+│       ├── terminal.py     ← saída no terminal (rich)
+│       ├── html.py         ← HTML (jinja2) e JSON
+│       ├── templates/report.html  ← página + visualizador three.js
+│       └── vendor/         ← three.js r170 + OrbitControls (MIT), embutidos no HTML
+├── skills-threejs/         ← skills de three.js (cloudai-x/threejs-skills); mova para .claude/skills/
+├── skills-design/          ← skills de design/animação (emilkowalski/skills); mova para .claude/skills/
+└── tests/
+```
+
+### Modelo de dados (`MatchData`)
+
+| Tabela | Uma linha por | Colunas principais |
+|---|---|---|
+| `shots` | tiro de arma de fogo | `tick, round, player, name, team, weapon, scoped, airborne, ducking, speed` |
+| `hurts` | dano de arma de fogo | `tick, attacker, victim, weapon, hitgroup, dmg_health` |
+| `deaths` | morte | `tick, victim, attacker, weapon, headshot` |
+| `speeds` | jogador × tick | `tick, player, speed` (velocidade horizontal, u/s) |
+| `ticks` | jogador × tick | `tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck, weapon` |
+| `rounds` | round | `round, start (fim do freeze), end, winner (2=T, 3=CT, 0=?)` |
+| `players` | jogador | `player, name, team, shots` |
+
+- `player` = SteamID64 em texto (bots viram `BOT:<nick>`).
+- `team`: 2 = T, 3 = CT.
+- `round` começa em 1. Aquecimento é removido por padrão.
+
+Depois dos detectores, `shots` ganha: `burst_id, first_shot, bullet_in_burst, max_speed,
+accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit, damage, died_after`.
+
+### Fatos sobre demos de CS2 (verificados com o demoparser2 0.42)
+- Gravadas a **64 ticks/s** (1 tick ≈ 15,6 ms). O subtick não aparece com resolução total.
+- `player_hurt` sai **no mesmo tick** do `weapon_fire` que o causou, então o vínculo tiro→dano é exato.
+- `velocity_X/Y` nos eventos e no `parse_ticks` são idênticos (velocidade real, não derivada).
+- `is_airborne`, `is_scoped`, `ducking`, `team_num`, `pitch`, `yaw` e `aim_punch_angle` estão disponíveis por tick.
+- `parse_ticks` da partida inteira é rápido: ~2,5 s / 1,5 milhão de linhas numa demo de 270 MB (24 rounds).
+- Use **`parse_events` (plural)** para vários eventos: cada `parse_event` relê a demo inteira (3 chamadas = 6 s → 1 chamada = 3,8 s).
+- Num tiro que mata, a vítima já aparece `is_alive=False` **no próprio tick** do tiro. Use o tick anterior para saber quem estava vivo.
+- Steamids vêm como **string** nos eventos e como **uint64** no `parse_ticks`. `parsing.py` normaliza.
+- `ducking` não vem em todas as demos; use **`duck_amount`** (0..1). Olho = Z + 64 − 18·duck.
+- `round_end.total_rounds_played` é contado **diferente** entre versões de demo, e o aquecimento pode ter
+  vários reinícios. `parsing._rounds` usa o **último** `round_freeze_end` de cada round como início e o
+  primeiro `round_end` depois dele como fim. `winner` pode vir `2/3` ou `"T"/"CT"`.
+
+---
+
+## Fase 1: como funciona
+
+### Rajadas e "primeiro tiro"
+Tiros do mesmo jogador com a mesma arma e intervalo ≤ `burst_gap_ticks` (20 ticks ≈ 310 ms)
+formam uma rajada. O **primeiro tiro da rajada** é o que mais mede mecânica (movimento,
+timing, mira). Os tiros seguintes são assunto do spray (Fase 2).
+
+### Classificação do movimento (`detectors/movement.py`)
+Para cada tiro olhamos os últimos `lookback_ticks` (40 ≈ 625 ms) de velocidade:
+
+- `thr` = `accurate_speed_ratio` × velocidade máx. da arma (34%, ex.: AK 215 → 73 u/s)
+- `fast` = `fast_speed_ratio` × velocidade máx. (75%, "estava correndo")
+
+| Categoria | Regra | Leitura |
+|---|---|---|
+| `NO_AR` | `is_airborne` no tiro | erro |
+| `EM_MOVIMENTO` | velocidade > thr, e não estava desacelerando de uma corrida | erro |
+| `ATIROU_CEDO` | thr < velocidade < fast, vinha correndo e está desacelerando | erro de timing |
+| `PAROU_DEVAGAR` | vinha correndo e chegou a thr em > `counter_strafe_max_ticks` (6) | sem counter-strafe |
+| `COUNTER_STRAFE` | vinha correndo e chegou a thr em ≤ 6 ticks | ✔ |
+| `PARADO` | não correu na janela e atirou abaixo de thr | ✔ |
+
+- `stop_ticks` = do último tick "correndo" ao primeiro tick "preciso".
+- `wait_ticks` = do primeiro tick preciso até o tiro.
+
+**Calibração:** na demo de teste (MM, Mirage), o tempo de parada dos primeiros tiros tem
+moda em **4 ticks (~62 ms)**, que é o counter-strafe. Paradas "soltando a tecla" ficam em
+7 a 12 ticks (~110–190 ms). Por isso o corte é 6.
+
+### Acerto (`detectors/accuracy.py`)
+- `hit`: houve `player_hurt` do atirador no mesmo tick.
+- `died_after`: o atirador morreu até 128 ticks (2 s) depois. Usado para priorizar os "momentos para rever".
+
+### Métricas por jogador (`analysis.player_stats`)
+- Distribuição das categorias nos primeiros tiros (você vs lobby)
+- Acerto do 1º tiro: geral, **parado** e **em movimento** (a comparação mais convincente)
+- Taxa de counter-strafe = `COUNTER_STRAFE / (COUNTER_STRAFE + PAROU_DEVAGAR)`
+- Tempo mediano de parada (ms) e tempo entre ficar preciso e atirar
+- Quebra por arma e os 10 piores momentos, com `demo_gototick`
+
+### Diagnóstico (regras atuais)
+| Regra | Atenção | Crítico |
+|---|---|---|
+| 1º tiro impreciso por movimento | ≥ 15% | ≥ 30% |
+| Atirou antes de parar | ≥ 8% | ≥ 15% |
+| Taxa de counter-strafe (≥ 5 amostras) | < 75% | < 50% |
+| Tiros no ar | ≥ 3% | — |
+
+Com menos de `min_samples` (8) primeiros tiros, o relatório só avisa que a amostra é pequena.
+
+### Limitações conhecidas
+- **Nem todo tiro é um duelo.** Spam em smoke, prefire e wallbang entram como "primeiro tiro".
+  Isso derruba o % de acerto absoluto. A comparação **parado vs. em movimento** e **você vs. lobby**
+  continua válida. A Fase 3 (visibilidade) vai filtrar só os tiros com inimigo à vista.
+- 64 ticks: diferenças de 1 tick (~16 ms) estão no limite da precisão.
+- `ATIROU_CEDO` não distingue "clicou cedo" de "decidiu atirar andando devagar de propósito" (ex.: run-and-gun de SMG em curta distância). Futuro: ponderar por arma e distância.
+- Velocidades máximas em `weapons.py` são aproximadas. Confira após patches grandes.
+
+---
+
+## Fase 1.5: visualização 3D (como funciona)
+
+**Python (`replay.py`)** gera a chave `scene` do relatório (só no HTML; o JSON não leva):
+- **Mapa:** posições de jogadores vivos agrupadas em voxels de 16 u → nuvem de pontos
+  (~35 mil pontos na Dust2). Cada voxel: `[x, y, z, densidade]`.
+- **Tiros:** metadados de cada primeiro tiro (`shot_fields`) + um registro binário de tamanho fixo
+  (`RECORD_LEN` int16) com:
+  - trilha do atirador: ticks −128…+16 a cada 2 → `[X, Y, Z, yaw×100, pitch×100]`
+  - velocidade: ticks −48…+8 a cada 1 (gráfico)
+  - até 5 inimigos vivos (mais perto primeiro; a vítima sempre entra): ticks −128…+16 a cada 4 → `[X, Y, Z]`
+  - ausente/morto = −32768
+- Os blocos vão comprimidos com zlib + base64. O navegador abre com `DecompressionStream('deflate')`.
+  Relatório de 1 jogador ≈ 1,3 MB; de 10 jogadores ≈ 2 MB (three.js embutido incluso).
+
+**Navegador (`templates/report.html`, módulo ES):**
+- Coordenadas: CS (X, Y, Z-cima) → three (x = X, y = Z, z = −Y), escala 1/100.
+- Mapa = `THREE.Points` com cor por altura. Tiros = `InstancedMesh` (um draw call). Replay = cápsulas
+  (atirador/inimigos), "migalhas" da trilha (`InstancedMesh`), linha de mira a partir de yaw/pitch.
+- Câmera: `OrbitControls` + voo suave (`flyTo`) até o tiro selecionado.
+- Gráfico de velocidade em SVG com crosshair/tooltip e playhead sincronizado com o replay.
+- **Por que three.js embutido (data: URL no importmap)?** Chrome bloqueia módulos ES carregados de
+  arquivos locais (file://), e CDN exigiria internet. Para atualizar a versão, ver `report/vendor/README.txt`.
+
+**Skills:** as skills de three.js de [cloudai-x/threejs-skills](https://github.com/cloudai-x/threejs-skills)
+(MIT) estão em `skills-threejs/` (fundamentals, geometry, materials, lighting, textures,
+animation, loaders, shaders, postprocessing, interaction). Para o Claude Code carregá-las sozinho,
+mova as 10 pastas para `.claude/skills/` na raiz do projeto (o Claude não pode escrever em `.claude`
+remotamente, por segurança). **Consulte-as antes de alterar o código three.js.**
+
+### Design do relatório (regras fixas)
+Baseado nas skills de Emil Kowalski em `skills-design/` (emil-design-eng, animate, apple-design,
+mobile-native, break-ui, review-animations). **Leia `emil-design-eng` antes de mexer na interface.**
+
+- **Hierarquia:** veredito primeiro (nome, diagnóstico principal, 4 métricas com delta vs lobby),
+  depois o mapa 3D com painel de tiros, depois os detalhes. O dado mais importante é o mais visível.
+- **Superfícies:** sombras semitransparentes (`--shadow-card`), não bordas sólidas. Barra superior e
+  painel são material translúcido (`backdrop-filter`) com fallback para `prefers-reduced-transparency`.
+- **Movimento:** só `transform`/`opacity`; curvas `--ease-out` `cubic-bezier(0.23,1,0.32,1)` e
+  `--ease-in-out` `cubic-bezier(0.77,0,0.175,1)`; UI ≤ 300 ms; botões `scale(0.97)` no `:active` (160 ms).
+  Entrada da página escalonada (50 ms). Troca lista↔detalhe do painel: 200 ms com 10 px de deslocamento.
+  Voo da câmera 520 ms (`ease-in-out`).
+- **Nunca animar ação de teclado:** ← → Esc trocam de tiro/vista e reposicionam a câmera instantaneamente.
+- **`prefers-reduced-motion`:** só fades, câmera sem voo, replay não toca sozinho.
+- **Hover só com mouse** (`@media (hover: hover) and (pointer: fine)`); toque sem flash
+  (`-webkit-tap-highlight-color`), `touch-action: manipulation`, select com 16 px no toque (sem zoom no iOS).
+- **Dados reais quebram UI:** nicks longos/cirílicos/emoji, 0 tiros, 1 tiro. O nome é cortado em 2 linhas
+  com `title`; listas usam `min-width: 0` + reticências; plural correto ("1 primeiro tiro").
+- Ícones são SVG próprios (sprite no topo do HTML), nada de emoji como ícone.
+
+---
+
+## Fase 1.6: visualizador de demo (como funciona)
+
+Inspirado no Memorin (memorin.app/lab/demos), mas **sem usar nenhum arquivo deles**: o mapa vem
+do CS2 instalado no PC do usuário e o resto é nosso.
+
+**Mapa (`mapgeo.py`)**
+1. `find_cs2_csgo_dir`: `--cs2` → `CS2_PATH` → Steam (`libraryfolders.vdf`).
+2. `ensure_vrf`: baixa `cli-<plataforma>.zip` do ValveResourceFormat (versão fixada em `VRF_VERSION`).
+3. `export_glb`: `Source2Viewer-CLI -i maps/<mapa>.vpk --vpk_filepath maps/<mapa>.vmap_c --gltf_export_format glb --game gameinfo.gi -d`
+   — **só geometria** (sem `--gltf_export_materials`: com materiais estoura memória e, no VRF 20.0,
+   os shaders do CS2 atual (VCS v72) não são suportados, então as texturas das paredes não saem).
+4. `bake`: aplica matrizes dos nós; **eixos: glTF (x, y, z) em metros → CS (z, x, y) / 0,0254**
+   (conferido: 97% das posições reais dos jogadores caem sobre um piso; outras orientações dão 19–58%);
+   descarta `SKIP` (blocklight, overlays, fios, cartões de poeira/vapor/luz); simplifica com
+   *vertex clustering* (célula de 6 u: Dust2 4,1 M → 1,07 M triângulos, 5,5 MB); cor por palavra-chave
+   do nome da malha (`PALETTE`).
+5. Formato `.cs2map` (zlib): `[u32 tamanho][header JSON][int16 xyz][u8 cor][u32 índices]`.
+
+**Partida (`playback.py`)**: frames a cada 2 ticks (32 Hz) × jogadores × 9 campos int16
+(`x, y, z, yaw·100, pitch·100, speed, hp, flags, weapon`); `flags` = vivo | CT<<1 | duck(0..15)<<2.
+Dust2 24 rounds = 3,1 MB comprimido. `meta.json` traz rounds, kills, tiros, erros (todos os primeiros
+tiros dos jogadores analisados, com categoria/severidade/velocidade/limite) e velocidade máx. por arma.
+
+**Servidor (`viewer.py`)**: `ThreadingHTTPServer` só em 127.0.0.1 (porta 8765 ou a próxima livre).
+Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, `/api/frames.bin`,
+`/api/map.bin` (ou `/api/cloud.json`). ES modules funcionam porque é http (não file://).
+
+**Navegador (`viewer_static/app.js`)**
+- Mapa: `MeshLambertMaterial` com `flatShading` + cor por vértice, céu/névoa claros, sol + hemisfério.
+- Jogadores: cápsula com "nariz" indicando para onde olha, cor do time, rótulo HTML com nome e HP.
+- Câmeras: visão do jogador (olho, yaw/pitch, FOV 74° vertical ≈ 90° do CS em 4:3), livre (OrbitControls), de cima.
+- Traçantes: linha do olho na direção da mira nos 6 ticks após cada tiro (amarelo = jogador analisado).
+- Placar "VOCÊ × ELES" calculado pelo lado do jogador em cada round; relógio 1:55; kill feed de 5 s.
+- Modo erros: `playMistake` → POV, volta 160 ticks, 0,5× e 0,25× nos últimos 40 ticks; pausa no tick do
+  tiro e mostra o cartão. Teclado (E, ←/→) troca sem animação; mouse anima a câmera (450 ms).
+- `window.cs2coach` expõe `seek`, `tick`, `playMistake` (usado nos testes automáticos e para depurar).
+
+**Limitações**: sem texturas (ver acima); jogadores são cápsulas (não usamos modelos da Valve);
+sem granadas/fumaça ainda; a interpolação é linear entre frames de 2 ticks.
+
+---
+
+## Roadmap detalhado
+
+### Fase 2: crosshair placement + spray
+**Crosshair placement**
+- Precisa da Fase 3 (visibilidade) para ser exato. Versão inicial: usar o tick de `player_hurt`/
+  `player_death` e voltar até o tick em que o inimigo entrou no campo de visão (flag `spotted`/
+  `entity_spotted` + FOV), ou usar a checagem de visibilidade do awpy (`.tri` dos mapas).
+- Métricas: ângulo entre mira e cabeça do inimigo nesse tick (separar **pitch** = altura e
+  **yaw** = lateral), graus de flick necessários, tempo até o 1º dano.
+- Dados: `pitch`, `yaw`, `X/Y/Z` dos dois jogadores. A cabeça fica ~64 u acima de `Z` em pé e ~46 agachado.
+
+**Spray control**
+- Por rajada com ≥ 4 balas: delta de `pitch/yaw` bala a bala vs. compensação ideal
+  (inverso do padrão de recoil da arma; usar `aim_punch_angle` para medir o recoil real).
+- Métricas: erro por índice de bala (onde o spray "desmonta"), over/under-pull vertical,
+  erro horizontal, sprays longos em distância > X u (deveria ser tap/burst).
+- Novo módulo: `detectors/spray.py` e tabela `recoil_patterns.py`.
+
+### Fase 3: visibilidade, duelos e peeks
+- Integrar a checagem de linha de visão (awpy `Visibility` com os `.tri` do mapa).
+- Criar a tabela `duels`: começa quando A ou B vê o outro e termina em morte/separação.
+- Peeks: velocidade ao ficar exposto, tempo exposto antes do 1º tiro, quem viu primeiro,
+  tipo (wide swing / jiggle / repeek), mortes por exposição desnecessária.
+- **Refazer as métricas da Fase 1 só sobre tiros dentro de duelos.**
+
+### Fase 4: sensibilidade + benchmark + ML
+- Sens: ler `sensitivity`/`zoom_sensitivity` do cfg do CS2 + DPI informado pelo usuário → eDPI.
+- Perfil de flick pelos ângulos: overshoot vs undershoot, nº de microcorreções, velocidade angular.
+- Benchmark: processar demos de pros (HLTV) e montar percentis por métrica.
+- Modelo (LightGBM) de **chance de vencer o duelo** a partir das features; SHAP mostra
+  quais erros custam mais duelos para aquele jogador.
+
+### Fase 5: coach + automação
+- LLM (Claude API) recebe o JSON do relatório e escreve o feedback de coach + plano de treino.
+- Download automático (share codes + Steam API / Game Coordinator) e histórico entre partidas
+  (SQLite/Parquet) para mostrar evolução.
+- Interface: FastAPI + front (ou Streamlit) no lugar do HTML estático.
+
+---
+
+## Convenções para quem for mexer no código (inclusive o Claude)
+
+- Textos para o usuário (diagnósticos, relatório, CLI) em **português do Brasil**.
+- Código, nomes de colunas e funções em inglês/português curto; docstrings em português.
+- **Novo detector = novo arquivo em `detectors/` + teste sintético em `tests/`**, com o mesmo padrão:
+  recebe DataFrames, devolve DataFrame com colunas novas; sem I/O.
+- Novo limiar → `AnalysisConfig` em `config.py`, com comentário explicando a calibração.
+- Mudou um limiar? Rode `pytest` e reanalise uma demo conhecida para comparar antes/depois.
+- O dicionário de `analyze()` é um contrato: ao adicionar campos, não quebre os existentes
+  (o HTML e, no futuro, a API/LLM dependem dele).
+- Não commitar `.dem` nem `reports/` (já está no `.gitignore`).
+- Atualize a tabela de **Status** e a seção da fase neste arquivo ao concluir cada fase.
+- Visualizador 3D: mantenha o layout binário de `replay.py` e o leitor em `report.html` em sincronia
+  (os dois leem `layout` do próprio JSON). Teste com `tests/test_replay.py`.
+- Texto que vem dos dados (nicks etc.) entra no DOM via `textContent`, nunca `innerHTML`.

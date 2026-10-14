@@ -1,0 +1,112 @@
+"""Dados de reprodução da partida inteira para o visualizador (cs2coach view).
+
+frames.bin (zlib, int16 little-endian): para cada frame (a cada STEP ticks) e cada jogador,
+FIELDS valores na ordem de `FIELD_NAMES`. Ausente = -32768.
+
+meta.json: jogadores, rounds, kills, tiros, erros (primeiros tiros classificados), armas.
+"""
+
+from __future__ import annotations
+
+import zlib
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from .config import DEFAULT_CONFIG, MS_PER_TICK, AnalysisConfig
+from .detectors.movement import CATEGORIES, INACCURATE, LABELS
+from .weapons import WEAPONS, display_name
+
+STEP = 2
+FIELD_NAMES = ["x", "y", "z", "yaw100", "pitch100", "speed", "hp", "flags", "weapon"]
+FIELDS = len(FIELD_NAMES)
+MISSING = -32768
+SEVERITY = {"PARADO": "good", "COUNTER_STRAFE": "good", "PAROU_DEVAGAR": "warning",
+            "ATIROU_CEDO": "critical", "EM_MOVIMENTO": "critical", "NO_AR": "critical"}
+
+
+def _i16(a, scale=1.0):
+    a = np.round(np.asarray(a, dtype=np.float64) * scale)
+    return np.where(np.isfinite(a), np.clip(a, -32767, 32767), MISSING).astype(np.int16)
+
+
+def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
+                   cfg: AnalysisConfig = DEFAULT_CONFIG) -> tuple[dict, bytes]:
+    tk = match.ticks
+    tk = tk[tk["team"].isin([2, 3])]
+    names = match.players.set_index("player")["name"].to_dict()
+    # todos os jogadores que estiveram em T/CT, na ordem do placar
+    order = list(match.players["player"]) + [p for p in tk["player"].unique() if p not in set(match.players["player"])]
+    players = [p for p in order if p in set(tk["player"].unique())]
+    pidx = {p: i for i, p in enumerate(players)}
+
+    t0 = int(match.rounds["start"].min()) - 64 * 5 if match.rounds is not None and len(match.rounds) else int(tk["tick"].min())
+    t0 = max(t0, int(tk["tick"].min()))
+    t1 = int(tk["tick"].max())
+    nf = (t1 - t0) // STEP + 1
+
+    weapons = [str(w) for w in tk["weapon"].cat.categories] if hasattr(tk["weapon"], "cat") else sorted(tk["weapon"].dropna().astype(str).unique())
+    widx = {w: i for i, w in enumerate(weapons)}
+
+    sel = tk[(tk["tick"] >= t0) & ((tk["tick"] - t0) % STEP == 0)]
+    fi = ((sel["tick"].to_numpy() - t0) // STEP).astype(np.int64)
+    pi = sel["player"].map(pidx).to_numpy().astype(np.int64)
+    data = np.full((nf, len(players), FIELDS), MISSING, dtype=np.int16)
+    flags = (sel["alive"].to_numpy().astype(np.int16)
+             | ((sel["team"].to_numpy() == 3).astype(np.int16) << 1)
+             | (np.clip(np.round(sel["duck"].to_numpy() * 15), 0, 15).astype(np.int16) << 2))
+    if hasattr(sel["weapon"], "cat"):
+        wcol = sel["weapon"].cat.codes.to_numpy()          # -1 = sem arma
+    else:
+        wcol = sel["weapon"].astype(str).map(lambda w: widx.get(w, -1)).to_numpy()
+    cols = [_i16(sel["X"]), _i16(sel["Y"]), _i16(sel["Z"]), _i16(sel["yaw"], 100), _i16(sel["pitch"], 100),
+            _i16(sel["speed"]), _i16(sel["health"]), flags, wcol.astype(np.int16)]
+    for k, c in enumerate(cols):
+        data[fi, pi, k] = c
+    frames = zlib.compress(data.astype("<i2").tobytes(), 6)
+
+    # ---- eventos
+    def pid(k):
+        return pidx.get(k, -1)
+
+    kills = [{"t": int(r.tick), "a": pid(r.attacker), "v": pid(r.victim), "w": str(r.weapon), "hs": bool(r.headshot)}
+             for r in match.deaths.itertuples(index=False) if r.tick >= t0]
+    shot_ev = [[int(r.tick), pid(r.player)] for r in match.shots.itertuples(index=False) if r.tick >= t0]
+
+    focus = [p["player"] for p in report["players"]]
+    worst = {p["player"]: [m["tick"] for m in p["worst_moments"]] for p in report["players"]}
+    first = shots[shots["first_shot"] & shots["player"].isin(focus)].sort_values("tick")
+    mistakes = []
+    for r in first.itertuples(index=False):
+        mistakes.append({
+            "t": int(r.tick), "p": pid(r.player), "round": int(r.round), "cat": r.category,
+            "sev": SEVERITY[r.category], "label": LABELS[r.category],
+            "weapon": display_name(r.weapon), "speed": round(float(r.speed)),
+            "acc": int(np.floor(r.accurate_speed)), "max": round(float(r.max_speed)),
+            "hit": bool(r.hit), "dmg": int(r.damage), "hs": bool(r.headshot_hit), "died": bool(r.died_after),
+            "stop_ms": None if pd.isna(r.stop_ticks) else round(r.stop_ticks * MS_PER_TICK),
+            "wait_ms": None if pd.isna(r.wait_ticks) else round(r.wait_ticks * MS_PER_TICK),
+            "worst": int(r.tick) in set(worst.get(r.player, [])),
+        })
+
+    rounds = [] if match.rounds is None else [
+        {"n": int(r.round), "start": int(r.start), "end": int(r.end), "winner": int(r.winner)}
+        for r in match.rounds.itertuples(index=False)]
+
+    speeds_by_weapon = {}
+    for key, info in WEAPONS.items():
+        speeds_by_weapon[info.name] = info.max_speed
+    meta = {
+        "map": match.map_name, "file": match.meta.get("file"),
+        "tick0": t0, "tick1": t1, "step": STEP, "frames": nf, "fields": FIELD_NAMES,
+        "players": [{"key": p, "name": names.get(p, p.replace("BOT:", "")), "focus": p in focus} for p in players],
+        "focus": [pid(p) for p in focus],
+        "weapons": weapons,
+        "weapon_max_speed": {w: speeds_by_weapon.get(w) for w in weapons},
+        "accurate_ratio": cfg.accurate_speed_ratio,
+        "rounds": rounds, "kills": kills, "shots": shot_ev,
+        "mistakes": mistakes, "categories": CATEGORIES, "labels": LABELS,
+        "inaccurate": sorted(INACCURATE),
+    }
+    return meta, frames

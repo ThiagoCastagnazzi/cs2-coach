@@ -1,0 +1,497 @@
+// CS2 Coach — visualizador de demo no navegador.
+// Regras de movimento: skills-design (Emil Kowalski). Teclado nunca anima; UI < 300 ms.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const S = 1 / 100;                                               // 100 u do CS = 1 unidade three
+const toV = (x, y, z, o = new THREE.Vector3()) => o.set(x * S, z * S, -y * S);
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const MISSING = -32768;
+const SEV_HEX = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b' };
+const COL_T = new THREE.Color('#e3a53c'), COL_CT = new THREE.Color('#6aa6e8');
+const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const params = new URLSearchParams(location.search);
+
+async function inflate(resp) {
+  const ds = resp.body.pipeThrough(new DecompressionStream('deflate'));
+  return new Response(ds).arrayBuffer();
+}
+const setLoading = t => { $('loadingText').textContent = t; };
+
+// ------------------------------------------------------------------ carga
+setLoading('Carregando a partida…');
+const meta = await (await fetch('/api/meta.json')).json();
+setLoading('Carregando os movimentos…');
+const frames = new Int16Array(await inflate(await fetch('/api/frames.bin')));
+const P = meta.players.length, NF = meta.frames, NFLD = meta.fields.length, STEP = meta.step, T0 = meta.tick0, T1 = meta.tick1;
+const FX = Object.fromEntries(meta.fields.map((f, i) => [f, i]));
+$('mapName').textContent = meta.map;
+
+// ------------------------------------------------------------------ cena
+const stage = $('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(74, 1, 0.02, 600);   // ~90° horizontal em 4:3, como o CS
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.1; controls.enabled = false;
+
+if (meta.has_map_mesh) {
+  setLoading('Montando o mapa…');
+  await loadMesh();
+} else {
+  await loadCloud();
+}
+
+async function loadMesh() {
+  const buf = await inflate(await fetch('/api/map.bin'));
+  const dv = new DataView(buf);
+  const hl = dv.getUint32(0, true);
+  const h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
+  let o = 4 + hl;
+  const pos16 = new Int16Array(buf.slice(o, o + h.vertices * 6)); o += h.vertices * 6;
+  const col8 = new Uint8Array(buf, o, h.vertices); o += h.vertices;
+  const idx = new Uint32Array(buf.slice(o, o + h.triangles * 12));
+  const pos = new Float32Array(h.vertices * 3), col = new Float32Array(h.vertices * 3);
+  const pal = h.palette.map(c => new THREE.Color(c));
+  const zmin = h.bounds.min[2], zr = Math.max(1, h.bounds.max[2] - zmin);
+  const c = new THREE.Color();
+  for (let i = 0; i < h.vertices; i++) {
+    const x = pos16[i * 3], y = pos16[i * 3 + 1], z = pos16[i * 3 + 2];
+    pos[i * 3] = x * S; pos[i * 3 + 1] = z * S; pos[i * 3 + 2] = -y * S;
+    c.copy(pal[col8[i]] || pal[pal.length - 1]);
+    const hv = Math.sin(x * 0.013) * Math.cos(y * 0.011);                 // variação sutil, quebra a cor chapada
+    c.offsetHSL(0, 0, hv * 0.018 + ((z - zmin) / zr - 0.5) * 0.04);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
+  scene.add(mesh);
+  scene.background = new THREE.Color('#aebfd2');
+  scene.fog = new THREE.Fog('#aebfd2', 40, 140);
+  scene.add(new THREE.HemisphereLight('#e9eef7', '#7a6a55', 1.7));
+  const sun = new THREE.DirectionalLight('#ffe4bf', 2.4); sun.position.set(-30, 60, 25); scene.add(sun);
+  const fill = new THREE.DirectionalLight('#bcd2ff', 0.5); fill.position.set(40, 20, -30); scene.add(fill);
+}
+
+async function loadCloud() {
+  const cloud = await (await fetch('/api/cloud.json')).json();
+  const bin = Uint8Array.from(atob(cloud.data), ch => ch.charCodeAt(0));
+  const d = new Int16Array(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  const n = cloud.n, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  const lo = new THREE.Color('#17324f'), hi = new THREE.Color('#9cc8ff'), c = new THREE.Color();
+  const zmin = cloud.bounds.min[2], zr = Math.max(1, cloud.bounds.max[2] - zmin);
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = d[i * 4] * S; pos[i * 3 + 1] = d[i * 4 + 2] * S; pos[i * 3 + 2] = -d[i * 4 + 1] * S;
+    c.copy(lo).lerp(hi, (d[i * 4 + 2] - zmin) / zr); col.set([c.r, c.g, c.b], i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 0.12, vertexColors: true })));
+  scene.background = new THREE.Color('#0b0c0f');
+  scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+}
+
+// ------------------------------------------------------------------ estado dos jogadores
+function raw(f, p, k) { return frames[(f * P + p) * NFLD + k]; }
+const tmp = { yaw: 0, pitch: 0 };
+/** Estado interpolado do jogador p no tick t (fracionário). */
+function stateAt(p, t, out) {
+  const ff = (t - T0) / STEP;
+  let f0 = Math.floor(ff); f0 = Math.max(0, Math.min(NF - 1, f0));
+  const f1 = Math.min(NF - 1, f0 + 1), a = Math.max(0, Math.min(1, ff - f0));
+  const fl0 = raw(f0, p, FX.flags);
+  if (fl0 === MISSING || raw(f0, p, FX.x) === MISSING) { out.present = false; return out; }
+  const alive0 = (fl0 & 1) === 1, fl1 = raw(f1, p, FX.flags);
+  const ok1 = fl1 !== MISSING && (fl1 & 1) === (fl0 & 1) && raw(f1, p, FX.x) !== MISSING;
+  const L = k => ok1 ? raw(f0, p, k) + (raw(f1, p, k) - raw(f0, p, k)) * a : raw(f0, p, k);
+  out.present = true; out.alive = alive0; out.ct = ((fl0 >> 1) & 1) === 1; out.duck = ((fl0 >> 2) & 15) / 15;
+  out.x = L(FX.x); out.y = L(FX.y); out.z = L(FX.z); out.speed = L(FX.speed); out.hp = raw(f0, p, FX.hp);
+  let y0 = raw(f0, p, FX.yaw100) / 100, y1 = ok1 ? raw(f1, p, FX.yaw100) / 100 : y0, dy = y1 - y0;
+  if (dy > 180) dy -= 360; if (dy < -180) dy += 360;
+  out.yaw = (y0 + dy * a) * Math.PI / 180;
+  out.pitch = L(FX.pitch100) / 100 * Math.PI / 180;
+  out.weapon = raw(f0, p, FX.weapon);
+  return out;
+}
+const eyeOf = (s, o = new THREE.Vector3()) => toV(s.x, s.y, s.z + 64 - 18 * s.duck, o);
+const dirOf = (s, o = new THREE.Vector3()) => o.set(Math.cos(s.pitch) * Math.cos(s.yaw), -Math.sin(s.pitch), -Math.cos(s.pitch) * Math.sin(s.yaw));
+
+// malhas dos jogadores
+const capsule = new THREE.CapsuleGeometry(0.16, 0.42, 4, 12);
+const nose = new THREE.BoxGeometry(0.22, 0.05, 0.05); nose.translate(0.16, 0, 0);
+const players = meta.players.map((pl, i) => {
+  const mat = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#000000' });
+  const body = new THREE.Mesh(capsule, mat);
+  const n = new THREE.Mesh(nose, new THREE.MeshBasicMaterial({ color: '#111' }));
+  const grp = new THREE.Group(); grp.add(body); body.position.y = 0.36; n.position.y = 0.58; grp.add(n);
+  scene.add(grp);
+  const lbl = mk('div', 'lbl'); lbl.append(mk('span', null, pl.name), mk('span', 'hp'));
+  $('labels').append(lbl);
+  return { i, grp, body, nose: n, mat, lbl, focus: pl.focus, s: {} };
+});
+
+// traçantes dos tiros
+const MAX_TR = 24;
+const trGeo = new THREE.BufferGeometry();
+trGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_TR * 6), 3));
+trGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_TR * 6), 3));
+const tracers = new THREE.LineSegments(trGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false }));
+tracers.renderOrder = 5;
+tracers.frustumCulled = false; scene.add(tracers);
+meta.shots.sort((a, b) => a[0] - b[0]);
+const shotTicks = meta.shots.map(s => s[0]);
+
+// ------------------------------------------------------------------ estado da UI
+const focusIdx = meta.focus.length ? meta.focus[0] : 0;
+let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
+let activeMistake = null, mistakeReached = false;
+const mistakes = meta.mistakes;
+const rounds = meta.rounds;
+
+const startTick = +(params.get('tick') || 0) || (rounds.length ? rounds[0].start : T0);
+tick = Math.max(T0, Math.min(T1, startTick));
+if (params.get('player')) { const k = meta.players.findIndex(p => p.key === params.get('player')); if (k >= 0) pov = k; }
+if (['pov', 'free', 'top'].includes(params.get('cam'))) cam = params.get('cam');
+
+// seletor de jogador
+meta.players.forEach((pl, i) => {
+  const o = mk('option', null, (pl.focus ? '★ ' : '') + pl.name); o.value = i; $('povSel').append(o);
+});
+$('povSel').value = pov;
+$('povSel').addEventListener('change', e => { pov = +e.target.value; if (cam !== 'pov') frameCamera(false); });
+
+// ------------------------------------------------------------------ rounds / placar
+function roundAt(t) {
+  let r = null;
+  for (const rd of rounds) if (t >= rd.start - 64 * 20) r = rd;   // inclui o freeze time anterior
+  return r || rounds[0];
+}
+function sideOfFocus(t) {
+  const s = stateAt(focusIdx, t, {});
+  return s.present ? (s.ct ? 3 : 2) : 0;
+}
+const roundSide = rounds.map(r => sideOfFocus(r.start + 32));
+function score(t) {
+  let us = 0, them = 0;
+  rounds.forEach((r, k) => { if (r.end > 0 && r.end <= t && r.winner) { (r.winner === roundSide[k] ? us++ : them++); } });
+  return [us, them];
+}
+const roundsEl = $('rounds');
+const roundBtns = rounds.map((r, k) => {
+  const b = mk('button', 'rb press', String(r.n)); b.type = 'button';
+  if (r.winner) b.style.setProperty('--w', r.winner === roundSide[k] ? 'var(--good)' : 'var(--critical)');
+  b.title = `Round ${r.n}` + (r.winner ? (r.winner === roundSide[k] ? ' · vitória' : ' · derrota') : '');
+  if (mistakes.some(m => m.round === r.n && m.sev !== 'good')) b.append(mk('span', 'e'));
+  b.addEventListener('click', () => { clearMistake(); seek(r.start); });
+  roundsEl.append(b); return b;
+});
+
+// ------------------------------------------------------------------ timeline
+const tl = $('timeline');
+const pct = t => (t - T0) / (T1 - T0) * 100;
+rounds.forEach(r => { if (r.end > r.start) { const s = mk('div', 'seg'); s.style.left = pct(r.start) + '%'; s.style.width = (pct(r.end) - pct(r.start)) + '%'; $('segs').append(s); } });
+meta.kills.forEach(k => { if (k.v === focusIdx || k.a === focusIdx) { const m = mk('div', 'mk'); m.style.left = pct(k.t) + '%'; m.title = `${meta.players[k.a]?.name || '?'} → ${meta.players[k.v]?.name || '?'}`; if (k.v === focusIdx) m.style.background = 'var(--critical-ink)'; $('marks').append(m); } });
+mistakes.filter(m => m.sev !== 'good' && m.p === focusIdx).forEach(m => {
+  const b = mk('button', 'err'); b.type = 'button'; b.style.left = pct(m.t) + '%'; b.style.background = SEV_HEX[m.sev];
+  b.title = `R${m.round} · ${m.label} · ${m.weapon}`; b.setAttribute('aria-label', b.title);
+  b.addEventListener('pointerdown', e => e.stopPropagation());
+  b.addEventListener('click', e => { e.stopPropagation(); playMistake(m); });
+  $('marks').append(b);
+});
+function tlTick(e) { const r = tl.getBoundingClientRect(); return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); }
+tl.addEventListener('pointerdown', e => {
+  tl.setPointerCapture(e.pointerId); clearMistake(); seek(tlTick(e));
+  const mv = ev => seek(tlTick(ev));
+  const up = () => { tl.removeEventListener('pointermove', mv); tl.removeEventListener('pointerup', up); };
+  tl.addEventListener('pointermove', mv); tl.addEventListener('pointerup', up);
+});
+
+// ------------------------------------------------------------------ controles
+function seek(t) { tick = Math.max(T0, Math.min(T1, t)); if (activeMistake && tick < activeMistake.t) mistakeReached = false; }
+function setPlaying(v) { playing = v; $('playIcon').setAttribute('href', v ? '#i-pause' : '#i-play'); $('play').setAttribute('aria-label', v ? 'Pausar' : 'Reproduzir'); }
+$('play').addEventListener('click', () => { if (tick >= T1) seek(T0); hideCard(); setPlaying(!playing); });
+$('back5').addEventListener('click', () => seek(tick - 320));
+$('fwd5').addEventListener('click', () => seek(tick + 320));
+function roundIndex(t) { let k = 0; rounds.forEach((r, i) => { if (t >= r.start - 1) k = i; }); return k; }
+$('prevRound').addEventListener('click', () => { clearMistake(); const k = roundIndex(tick); seek(rounds[Math.max(0, tick - rounds[k].start > 64 * 3 ? k : k - 1)].start); });
+$('nextRound').addEventListener('click', () => { clearMistake(); const k = roundIndex(tick); seek(rounds[Math.min(rounds.length - 1, k + 1)].start); });
+function setRate(r) { rate = r; document.querySelectorAll('#rates button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === r)); }
+document.querySelectorAll('#rates button').forEach(b => b.addEventListener('click', () => setRate(+b.dataset.rate)));
+function setCam(c, animate = true) {
+  cam = c; document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === c));
+  document.body.classList.toggle('pov', c === 'pov');
+  controls.enabled = c === 'free';
+  if (c !== 'pov') frameCamera(animate);
+}
+document.querySelectorAll('#cams button').forEach(b => b.addEventListener('click', () => setCam(b.dataset.cam)));
+$('xray').addEventListener('click', () => setXray(!xray));
+function setXray(v) {
+  xray = v; $('xray').setAttribute('aria-pressed', v);
+  players.forEach(p => { p.mat.depthTest = !v; p.body.renderOrder = v ? 10 : 0; p.mat.transparent = v; p.mat.opacity = v ? 0.9 : 1; p.mat.needsUpdate = true; });
+}
+
+// câmera livre / de cima: enquadra o jogador escolhido
+let fly = null;
+function frameCamera(animate) {
+  const s = stateAt(pov, tick, {}); if (!s.present) return;
+  const p = toV(s.x, s.y, s.z);
+  const d = new THREE.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
+  const target = p.clone().add(new THREE.Vector3(0, 0.5, 0));
+  const pos = cam === 'top' ? p.clone().add(new THREE.Vector3(0.01, 22, 0)) : p.clone().addScaledVector(d, -6).add(new THREE.Vector3(0, 3.5, 0));
+  if (!animate || REDUCED) { controls.target.copy(target); camera.position.copy(pos); fly = null; return; }
+  fly = { t0: performance.now(), ms: 450, fT: controls.target.clone(), tT: target, fC: camera.position.clone(), tC: pos };
+}
+
+// ------------------------------------------------------------------ erros
+const errBtn = $('errBtn'), panel = $('panel'), list = $('list');
+const mine = mistakes.filter(m => meta.focus.includes(m.p));
+$('errCount').textContent = mine.filter(m => m.sev === 'critical').length;
+let tab = 'worst';
+function togglePanel(v = !panel.classList.contains('on')) { panel.classList.toggle('on', v); document.body.classList.toggle('panel-on', v); errBtn.setAttribute('aria-pressed', v); if (v) renderList(); }
+errBtn.addEventListener('click', () => togglePanel());
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  tab = t.dataset.tab; document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t)); renderList(); list.scrollTop = 0;
+}));
+function currentList() {
+  if (tab === 'worst') {
+    const w = mine.filter(m => m.worst);
+    return w.sort((a, b) => (b.died - a.died) || (b.speed / b.acc - a.speed / a.acc));
+  }
+  if (tab === 'bad') return mine.filter(m => m.sev !== 'good');
+  return mine;
+}
+function renderList() {
+  const items = currentList();
+  $('panelSub').textContent = tab === 'worst' ? 'Primeiros tiros imprecisos que erraram. Os que custaram a vida primeiro.'
+    : tab === 'bad' ? 'Todos os primeiros tiros com movimento ou parada lenta.' : 'Todos os seus primeiros tiros, em ordem.';
+  list.replaceChildren(...items.map(m => {
+    const li = mk('li'), b = mk('button', 'row press'); b.type = 'button';
+    if (activeMistake === m) b.setAttribute('aria-current', 'true');
+    const t1 = mk('span', 't1'), d = mk('span', 'd'); d.style.background = SEV_HEX[m.sev]; t1.append(d, mk('span', 'x', m.label));
+    const mm = mk('span', 'm'); mm.append(t1, mk('span', 't2', `${m.weapon} · ${m.hit ? `acertou ${m.dmg}` : 'errou'}`));
+    const s = mk('span', 's', `${m.speed}/${m.acc}`); if (m.died) s.append(mk('i', null, 'morreu'));
+    b.append(mk('span', 'rnd', 'R' + m.round), mm, s);
+    b.addEventListener('click', () => playMistake(m));
+    li.append(b); return li;
+  }));
+  if (!items.length) list.append(mk('li', 'empty', 'Nada aqui. Bom sinal.'));
+}
+
+const PRE = 160;                    // começa 2,5 s antes do tiro
+function playMistake(m, { via = 'pointer' } = {}) {
+  activeMistake = m; mistakeReached = false; hideCard();
+  if (innerWidth < 760) togglePanel(false);            // no celular o painel cobriria o replay
+  pov = m.p; $('povSel').value = pov;
+  setCam('pov', false);
+  seek(m.t - PRE); setRate(0.5); setPlaying(true);
+  if (panel.classList.contains('on')) renderList();
+  roundBtns.forEach((b, k) => b.setAttribute('aria-current', rounds[k].n === m.round));
+}
+function clearMistake() { activeMistake = null; hideCard(); }
+function hideCard() { $('mcard').classList.remove('on'); }
+function showCard(m) {
+  const sev = $('mcSev'); sev.className = 'sev ' + m.sev; sev.textContent = m.label;
+  $('mcTitle').textContent = `Round ${m.round} · ${m.weapon} · ${m.hit ? `acertou ${m.dmg}${m.hs ? ' (HS)' : ''}` : 'errou'}`;
+  let txt;
+  if (m.cat === 'EM_MOVIMENTO') txt = `Você atirou a ${m.speed} u/s. Com ${m.weapon}, o tiro só é preciso abaixo de ${m.acc} u/s. Pare (counter-strafe) antes de clicar.`;
+  else if (m.cat === 'ATIROU_CEDO') txt = `Você estava parando, mas clicou a ${m.speed} u/s, antes de chegar em ${m.acc} u/s. Espere ~1 tick a mais: parar → clicar.`;
+  else if (m.cat === 'NO_AR') txt = `Tiro no ar: a imprecisão é máxima. Fora de jump-spots com AWP/scout, quase nunca compensa.`;
+  else if (m.cat === 'PAROU_DEVAGAR') txt = `Você só soltou a tecla: levou ${m.stop_ms ?? '—'} ms para parar. Com counter-strafe (tecla oposta) leva ~60 ms.`;
+  else txt = `Tiro preciso (${m.speed} u/s, limite ${m.acc}).` + (m.stop_ms != null ? ` Parada em ${m.stop_ms} ms.` : '');
+  if (m.died) txt += ' Você morreu nos 2 s seguintes.';
+  $('mcText').textContent = txt;
+  drawSpark(m);
+  $('mcard').classList.add('on');
+}
+// mini-gráfico: velocidade nos 750 ms antes do tiro vs limite de precisão
+function drawSpark(m) {
+  const NS = 'http://www.w3.org/2000/svg', W = 400, H = 64, pad = 4;
+  const pts = []; for (let t = m.t - 48; t <= m.t; t += STEP) { const s = stateAt(m.p, t, {}); if (s.present) pts.push([t, s.speed]); }
+  const ymax = Math.max(m.max || 250, ...pts.map(p => p[1])) * 1.05;
+  const X = t => pad + (t - (m.t - 48)) / 48 * (W - pad * 2), Y = v => H - pad - v / ymax * (H - pad * 2);
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', '100%');
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `Velocidade antes do tiro; limite ${m.acc} u/s`);
+  const add = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); return e; };
+  add('rect', { x: pad, y: pad, width: W - pad * 2, height: Math.max(0, Y(m.acc) - pad), fill: '#d03b3b', opacity: 0.1 });
+  add('line', { x1: pad, x2: W - pad, y1: Y(m.acc), y2: Y(m.acc), stroke: '#b9b8b1', 'stroke-dasharray': '3 3' });
+  if (pts.length) add('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(''), fill: 'none', stroke: '#3987e5', 'stroke-width': 2, 'stroke-linejoin': 'round' });
+  add('circle', { cx: X(m.t), cy: Y(m.speed), r: 4, fill: SEV_HEX[m.sev], stroke: '#141518', 'stroke-width': 2 });
+  const lb = add('text', { x: pad + 2, y: Y(m.acc) - 4, fill: '#b9b8b1', 'font-size': 10, 'font-family': 'ui-monospace, monospace' }); lb.textContent = `limite ${m.acc} u/s`;
+  const l2 = add('text', { x: W - pad, y: H - 2, fill: '#85847e', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'ui-monospace, monospace' }); l2.textContent = 'tiro';
+  const l3 = add('text', { x: pad, y: H - 2, fill: '#85847e', 'font-size': 10, 'font-family': 'ui-monospace, monospace' }); l3.textContent = '-750 ms';
+  $('mcSpark').replaceChildren(svg);
+}
+function nextMistake(dir = 1, via = 'pointer') {
+  const items = currentList().length ? currentList() : mine;
+  if (!items.length) return;
+  let k = activeMistake ? items.indexOf(activeMistake) : -1;
+  k = (k + dir + items.length) % items.length;
+  playMistake(items[k], { via });
+}
+$('mcNext').addEventListener('click', () => nextMistake(1));
+$('mcAgain').addEventListener('click', () => activeMistake && playMistake(activeMistake));
+$('mcOutside').addEventListener('click', () => { hideCard(); setCam('free'); });
+$('mcClose').addEventListener('click', () => { hideCard(); setRate(1); setPlaying(true); activeMistake = null; });
+
+// ------------------------------------------------------------------ teclado (nunca anima)
+addEventListener('keydown', e => {
+  if (e.target.closest('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (k === ' ') { e.preventDefault(); $('play').click(); }
+  else if (k === 'ArrowLeft') { e.preventDefault(); seek(tick - (e.shiftKey ? STEP : 320)); }
+  else if (k === 'ArrowRight') { e.preventDefault(); seek(tick + (e.shiftKey ? STEP : 320)); }
+  else if (k === '[') $('prevRound').click();
+  else if (k === ']') $('nextRound').click();
+  else if (k === 'e' || k === 'E') nextMistake(e.shiftKey ? -1 : 1, 'keyboard');
+  else if (k === '1') setCam('pov', false); else if (k === '2') setCam('free', false); else if (k === '3') setCam('top', false);
+  else if (k === 'x' || k === 'X') setXray(!xray);
+  else if (k === 'Escape') { hideCard(); togglePanel(false); }
+});
+
+// ------------------------------------------------------------------ quadro a quadro
+const sv = {}, v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+let lastKfKey = '', lastSec = -1;
+function update() {
+  // jogadores
+  let aliveT = 0, aliveCT = 0;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  for (const pl of players) {
+    const s = stateAt(pl.i, tick, pl.s);
+    const show = s.present && s.alive;
+    if (show) { s.ct ? aliveCT++ : aliveT++; }
+    const hidePov = cam === 'pov' && pl.i === pov;
+    pl.grp.visible = show && !hidePov;
+    if (show) {
+      toV(s.x, s.y, s.z, pl.grp.position);
+      pl.grp.rotation.y = s.yaw;
+      pl.body.scale.y = 1 - 0.25 * s.duck; pl.body.position.y = 0.36 * (1 - 0.25 * s.duck);
+      pl.mat.color.copy(s.ct ? COL_CT : COL_T);
+      pl.mat.emissive.set(pl.i === pov ? '#3b3b3b' : '#000000');
+    }
+    // rótulo
+    if (show && !hidePov) {
+      eyeOf(s, v1).y += 0.2; v1.project(camera);
+      const vis = v1.z < 1 && Math.abs(v1.x) < 1.1 && Math.abs(v1.y) < 1.1;
+      const dist = camera.position.distanceTo(eyeOf(s, v2));
+      if (vis && (xray || dist < 35 || cam !== 'pov')) {
+        pl.lbl.style.display = 'block';
+        pl.lbl.style.transform = `translate(${(v1.x * 0.5 + 0.5) * W}px, ${(-v1.y * 0.5 + 0.5) * H}px) translate(-50%, -100%)`;
+        pl.lbl.className = 'lbl ' + (s.ct ? 'ct' : 't') + (pl.focus ? ' focus' : '');
+        pl.lbl.lastChild.textContent = s.hp > 0 ? String(s.hp) : '';
+      } else pl.lbl.style.display = 'none';
+    } else pl.lbl.style.display = 'none';
+  }
+  // câmera
+  const ps = stateAt(pov, tick, sv);
+  if (cam === 'pov' && ps.present) {
+    eyeOf(ps, camera.position);
+    camera.lookAt(v1.copy(camera.position).add(dirOf(ps, v2)));
+  } else if (cam === 'top' && ps.present && !fly) {
+    const p = toV(ps.x, ps.y, ps.z, v1);
+    controls.target.copy(p); camera.position.set(p.x + 0.01, p.y + 22, p.z);
+  }
+  // HUD
+  if (ps.present) {
+    $('hudName').textContent = meta.players[pov].name;
+    $('hudHp').textContent = ps.alive ? ps.hp : 'morto';
+    const wname = ps.weapon >= 0 ? meta.weapons[ps.weapon] : '';
+    $('hudW').textContent = wname;
+    const vmax = meta.weapon_max_speed[wname] || 250, lim = Math.floor(vmax * meta.accurate_ratio);
+    const spd = Math.round(ps.speed), bad = spd > lim;
+    $('spVal').textContent = `${spd} u/s`; $('spVal').className = 'val ' + (bad ? 'bad' : 'ok');
+    $('spFill').style.transform = `scaleX(${Math.min(1, spd / 260)})`; $('spFill').className = 'fill' + (bad ? ' bad' : '');
+    $('spMark').style.left = `${lim / 260 * 100}%`; $('spLim').textContent = `preciso até ${lim}`; $('spMax').textContent = '260';
+  }
+  // traçantes (últimos 6 ticks)
+  const pa = trGeo.attributes.position.array, ca = trGeo.attributes.color.array;
+  let n = 0, i = upperBound(shotTicks, tick) - 1;
+  while (i >= 0 && shotTicks[i] > tick - 6 && n < MAX_TR) {
+    const [st, sp] = meta.shots[i];
+    if (sp >= 0) {
+      const s = stateAt(sp, st, {});
+      if (s.present) {
+        const e = eyeOf(s, v1).add(new THREE.Vector3(0, -0.06, 0)), d = dirOf(s, v2);
+        const age = (tick - st) / 6, k = 1 - age;
+        const c = meta.focus.includes(sp) ? [1, 0.85 * k + 0.1, 0.3 * k] : [k, k, k * 0.9];
+        pa.set([e.x, e.y, e.z, e.x + d.x * 30, e.y + d.y * 30, e.z + d.z * 30], n * 6);
+        ca.set([...c, ...c], n * 6); n++;
+      }
+    }
+    i--;
+  }
+  trGeo.setDrawRange(0, n * 2); trGeo.attributes.position.needsUpdate = true; trGeo.attributes.color.needsUpdate = true;
+  // placar e relógio
+  const rd = roundAt(tick);
+  const [us, them] = score(tick);
+  $('scUs').textContent = us; $('scThem').textContent = them;
+  if (rd) {
+    $('roundLbl').textContent = `Round ${rd.n} · ${aliveT}T ${aliveCT}CT`;
+    const el = (tick - rd.start) / 64;
+    $('clock').textContent = el < 0 ? fmtClock(-el) : fmtClock(Math.max(0, 115 - el));
+    roundBtns.forEach((b, k) => { const cur = rounds[k] === rd; if ((b.getAttribute('aria-current') === 'true') !== cur) b.setAttribute('aria-current', cur); });
+  }
+  const sec = Math.floor((tick - T0) / 64);
+  if (sec !== lastSec) { lastSec = sec; $('tclock').textContent = `${fmtClock(sec)} / ${fmtClock((T1 - T0) / 64)}`; }
+  // kill feed (últimos 5 s)
+  const kf = meta.kills.filter(k => k.t <= tick && k.t > tick - 320).slice(-5);
+  const key = kf.map(k => k.t).join(',');
+  if (key !== lastKfKey) {
+    lastKfKey = key;
+    $('killfeed').replaceChildren(...kf.map(k => {
+      const a = meta.players[k.a], v = meta.players[k.v];
+      const sa = k.a >= 0 ? stateAt(k.a, k.t - 1, {}) : null, svv = k.v >= 0 ? stateAt(k.v, k.t - 1, {}) : null;
+      const row = mk('div', 'kf glass' + (meta.focus.includes(k.a) || meta.focus.includes(k.v) ? ' me' : ''));
+      row.append(mk('span', sa?.ct ? 'ct' : 't', a ? a.name : 'mundo'), mk('span', 'w', k.w + (k.hs ? ' ◎' : '')), mk('span', svv?.ct ? 'ct' : 't', v ? v.name : '?'));
+      return row;
+    }));
+  }
+  // timeline
+  $('prog').style.transform = `scaleX(${(tick - T0) / (T1 - T0)})`;
+  $('head').style.left = pct(tick) + '%';
+}
+function upperBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= x) lo = m + 1; else hi = m; } return lo; }
+
+// ------------------------------------------------------------------ laço
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(stage); resize();
+const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = lastNow ? Math.min(0.1, (now - lastNow) / 1000) : 0; lastNow = now;
+  if (playing) {
+    let r = rate;
+    if (activeMistake && !mistakeReached && tick > activeMistake.t - 40) r = Math.min(r, 0.25);   // câmera lenta perto do tiro
+    tick += dt * 64 * r;
+    if (activeMistake && !mistakeReached && tick >= activeMistake.t) {
+      tick = activeMistake.t; mistakeReached = true; setPlaying(false); showCard(activeMistake);
+    }
+    if (tick >= T1) { tick = T1; setPlaying(false); }
+  }
+  if (fly) {
+    const k = Math.min(1, (now - fly.t0) / fly.ms), e = ease(k);
+    controls.target.lerpVectors(fly.fT, fly.tT, e); camera.position.lerpVectors(fly.fC, fly.tC, e);
+    if (k >= 1) fly = null;
+  }
+  if (cam === 'free') controls.update();
+  update();
+  renderer.render(scene, camera);
+}
+
+// gancho para testes automáticos e para depurar no console
+window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine };
+
+setCam(cam, false);
+$('loading').remove();
+if (params.get('errors') === '1') togglePanel(true);
+requestAnimationFrame(loop);
