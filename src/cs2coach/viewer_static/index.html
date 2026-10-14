@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#09090b">
 <title>CS2 Coach · Visualizador</title>
-<script type="importmap">{ "imports": { "three": "/vendor/three.module.min.js", "three/addons/controls/OrbitControls.js": "/vendor/OrbitControls.js", "three/addons/loaders/GLTFLoader.js": "/vendor/loaders/GLTFLoader.js", "three/addons/utils/SkeletonUtils.js": "/vendor/utils/SkeletonUtils.js" } }</script>
+<script type="importmap">{ "imports": { "three": "/vendor/three.module.min.js", "three/addons/controls/OrbitControls.js": "/vendor/OrbitControls.js", "three/addons/loaders/GLTFLoader.js": "/vendor/loaders/GLTFLoader.js", "three/addons/utils/SkeletonUtils.js": "/vendor/utils/SkeletonUtils.js", "three-mesh-bvh": "/vendor/bvh/three-mesh-bvh.module.js" } }</script>
 <style>
 :root {
   color-scheme: dark;
@@ -72,14 +72,14 @@ select.pill { appearance: none; -webkit-appearance: none; padding-right: 28px; m
 .pov .crosshair { display: block; }
 
 .hud { position: absolute; left: 12px; bottom: 12px; z-index: 4; padding: 8px 12px; border-radius: 12px; display: none; min-width: 180px; }
-.pov .hud { display: block; }
+.pov .hud, .tp .hud { display: block; }
 .hud .n { font-weight: 650; font-size: 13.5px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hud .row2 { display: flex; gap: 12px; color: var(--ink-2); font-size: 12.5px; }
 .hud .hpv { font: 600 20px/1.1 var(--mono); }
 
 /* medidor de velocidade */
 .speedo { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(420px, calc(100% - 24px)); z-index: 4; padding: 10px 14px 12px; border-radius: 14px; display: none; }
-.pov .speedo { display: block; }
+.pov .speedo, .tp .speedo { display: block; }
 .speedo .hd { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
 .speedo .val { font: 600 13px var(--mono); color: var(--ink); }
 .speedo .val.bad { color: var(--critical-ink); } .speedo .val.ok { color: var(--good-ink); }
@@ -372,7 +372,7 @@ body.panel-on .killfeed { transform: translateX(-372px); }
         <button type="button" data-rate="0.25">0,25×</button><button type="button" data-rate="0.5">0,5×</button><button type="button" data-rate="1" aria-pressed="true">1×</button><button type="button" data-rate="2">2×</button><button type="button" data-rate="4">4×</button>
       </div>
       <div class="seg-ctl" role="group" aria-label="Câmera" id="cams">
-        <button type="button" data-cam="pov" aria-pressed="true" title="Visão do jogador (C alterna)">Visão</button><button type="button" data-cam="free" title="Câmera livre (C alterna)">Livre</button><button type="button" data-cam="top" title="De cima (C alterna)">Cima</button>
+        <button type="button" data-cam="pov" aria-pressed="true" title="Visão do jogador (C alterna)">Visão</button><button type="button" data-cam="third" title="3ª pessoa, atrás do ombro (C alterna)">3ª pessoa</button><button type="button" data-cam="free" title="Órbita em volta do jogador (C alterna)">Órbita</button><button type="button" data-cam="fly" title="Voo livre: WASD, E/Q sobe/desce, arrastar olha (C alterna)">Voo</button><button type="button" data-cam="top" title="De cima, seguindo o jogador (C alterna)">Cima</button><button type="button" data-cam="map" title="Mapa inteiro de cima (C alterna)">Mapa</button>
       </div>
       <div class="seg-ctl"><button type="button" id="xray" aria-pressed="false" title="Ver jogadores através das paredes (X)">Raio-X</button><button type="button" id="nades" aria-pressed="true" title="Granadas, smokes e fogo (G)">Granadas</button></div>
       <span class="clock" id="tclock">0:00 / 0:00</span>

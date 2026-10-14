@@ -30,3 +30,22 @@ def test_atalhos_de_jogador_cobrem_as_10_teclas():
     # 1 → slot 0 … 9 → slot 8, 0 → slot 9 (como o espectador do CS2)
     assert "setPov(slots[(+k + 9) % 10])" in js
     assert [(k + 9) % 10 for k in (1, 2, 5, 6, 9, 0)] == [0, 1, 4, 5, 8, 9]
+
+
+def test_importmap_aponta_para_arquivos_do_vendor():
+    import json
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    imap = json.loads(re.search(r'<script type="importmap">(.*?)</script>', html, re.S).group(1))
+    vendor = STATIC.parent / "report" / "vendor"
+    for name, url in imap["imports"].items():
+        assert url.startswith("/vendor/"), name
+        assert (vendor / url[len("/vendor/"):]).is_file(), f"{name} → {url} não existe em report/vendor"
+    assert "three-mesh-bvh" in imap["imports"]
+
+
+def test_todas_as_cameras_tem_botao():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    cams = re.search(r"const CAMS = \[([^\]]+)\]", js).group(1)
+    for c in re.findall(r"'(\w+)'", cams):
+        assert f'data-cam="{c}"' in html, c
