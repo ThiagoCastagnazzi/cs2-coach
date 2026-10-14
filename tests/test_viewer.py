@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from cs2coach.analysis import analyze, enrich_shots
-from cs2coach.mapgeo import INCH, bake, color_for, read_cs2map
+from cs2coach.mapgeo import DEFAULT_CELL, INCH, PALETTE, SKIP, _cluster, bake, color_for, read_cs2map
 from cs2coach.playback import FIELDS, MISSING, build_playback
 from tests.test_replay import make_match
 
@@ -62,6 +62,73 @@ def test_cor_por_material():
            "metal": color_for("dust_garbage_container_color")}
     assert len(set(pal.values())) == 3
 
+
+
+def test_cor_por_material_nomes_reais_do_active_duty():
+    cor = lambda n: PALETTE[color_for(n)][1] if color_for(n) < len(PALETTE) else "padrão"
+    veg, metal, agua = "#6f7f4b", "#7d8389", "#4d7a88"
+    assert cor("agg_merge_inferno_stone_wall_trim") != veg          # "fern" dentro de "inferno"
+    assert cor("agg_merge_streetlight") != veg                       # "tree" dentro de "street"
+    assert cor("agg_merge_corrugated_floor_plate") == metal          # não é tapete ("rug")
+    assert cor("agg_merge_metal_crate") == metal and cor("agg_merge_ibeams_clean_color") == metal
+    assert cor("ancient_fern_nomotion") == veg and cor("ancient_banyan_trunk") == veg
+    assert cor("agg_merge_mall_trees_branches") == veg and cor("agg_merge_weeds") == veg
+    assert cor("cb_nomerge1_anubis_water_coast.meshset_0") == agua and cor("agg_merge_hr_river_water_1") == agua
+    assert cor("plastic_water_jug2") != agua and cor("watering_can_1") != agua
+    assert cor("agg_merge_dust_door_46x") == "#8b6a49"               # madeira continua madeira
+
+
+def test_skip_cartoes_de_efeito_dos_outros_mapas():
+    for lixo in ["n0_lr0_c0_s_cb_nomerge1_anubis_dust_002.meshset_0", "n0_lr0_c0_s_cb_nomerge3_dust_001b.meshset_0",
+                 "cb_nomerge2_vertigo_glow_01.meshset_0", "overpass_subway_train_1.unnamed_3"]:
+        assert SKIP.search(lixo), lixo
+    for bom in ["n0_lr0_agg_nomerge_dust_kasbah_ladder_01_fragment0", "agg_merge_dust_shipping_crate_wood_color"]:
+        assert not SKIP.search(bom), bom
+
+
+def test_cluster_igual_ao_unique_por_linhas():
+    """As chaves 1D (otimização) dão o mesmo resultado que o np.unique(axis=0) antigo."""
+    rng = np.random.default_rng(0)
+    cs = rng.uniform(-3000, 3000, (4000, 3)); tris = rng.integers(0, len(cs), (6000, 3))
+    pos, t = _cluster(cs, tris, 37.0)
+    q = np.floor(cs / 37.0).astype(np.int64)
+    uq, inv = np.unique(q, axis=0, return_inverse=True); inv = inv.reshape(-1)
+    ref = np.zeros((len(uq), 3)); cnt = np.zeros(len(uq)); np.add.at(ref, inv, cs); np.add.at(cnt, inv, 1)
+    ref /= cnt[:, None]
+    rt = inv[tris]; rt = rt[(rt[:, 0] != rt[:, 1]) & (rt[:, 1] != rt[:, 2]) & (rt[:, 0] != rt[:, 2])]
+    _, keep = np.unique(np.sort(rt, axis=1), axis=0, return_index=True); rt = rt[np.sort(keep)]
+    assert np.allclose(pos, ref) and np.array_equal(t, rt)
+
+
+def _grade(n, passo):
+    """Malha de n×n quadrados (2 triângulos cada) com `passo` u de lado, em metros do glTF."""
+    xs = np.arange(n + 1) * passo * INCH
+    v = np.array([[0.0, y, x] for y in xs for x in xs])           # glTF (x, y, z) → CS (z, x, y): piso em Z = 0
+    i = []
+    for r in range(n):
+        for c in range(n):
+            a = r * (n + 1) + c
+            i += [a, a + 1, a + n + 1, a + 1, a + n + 2, a + n + 1]
+    return v, i
+
+
+def test_bake_respeita_orcamento_de_triangulos(tmp_path):
+    v, i = _grade(40, 4)                                            # 3200 triângulos de 4 u
+    glb = tmp_path / "g.glb"
+    _write_glb(glb, v, i)
+    h_livre = bake(glb, tmp_path / "a.cs2map", "x", cell=3.0, log=lambda *_: None)
+    h = bake(glb, tmp_path / "b.cs2map", "x", cell=3.0, max_triangles=1000, log=lambda *_: None)
+    assert h_livre["cell"] == 3.0 and h_livre["triangles"] == 3200
+    assert 3.0 < h["cell"] <= 6.0 and h["triangles"] < h_livre["triangles"]
+
+
+def test_vegetacao_simplifica_mais(tmp_path):
+    v, i = _grade(30, 4)
+    _write_glb(tmp_path / "p.glb", v, i, name="agg_merge_dust_plaster_01")
+    _write_glb(tmp_path / "v.glb", v, i, name="agg_merge_palm_frond_01")
+    hp = bake(tmp_path / "p.glb", tmp_path / "p.cs2map", "x", cell=DEFAULT_CELL, log=lambda *_: None)
+    hv = bake(tmp_path / "v.glb", tmp_path / "v.cs2map", "x", cell=DEFAULT_CELL, log=lambda *_: None)
+    assert hv["triangles"] < hp["triangles"]
 
 def test_playback_frames_e_eventos():
     m = make_match()
@@ -201,3 +268,16 @@ def test_playback_granadas_no_meta():
     types = sorted({e["type"] for e in meta["effects"]})
     assert types == ["fire", "flash", "smoke"]
     assert all(set(e) == {"type", "t0", "t1", "x", "y", "z", "p"} for e in meta["effects"])
+
+
+def test_ensure_map_do_comeco_ao_fim(tmp_path, monkeypatch):
+    """ensure_map sem CS2: troca a busca do jogo, o download e a exportação por um glb sintético."""
+    import cs2coach.mapgeo as mg
+    v, i = _grade(5, 16)
+    monkeypatch.setattr(mg, "find_cs2_csgo_dir", lambda *_: tmp_path)
+    monkeypatch.setattr(mg, "ensure_vrf", lambda *a, **k: tmp_path / "vrf.exe")
+    monkeypatch.setattr(mg, "export_glb", lambda exe, csgo, name, out, log: _write_glb(out, v, i) or out)
+    msgs = []
+    out = mg.ensure_map("de_teste", tmp_path / "maps", tmp_path / "tools", log=msgs.append)
+    h, *_ = read_cs2map(out)
+    assert out.exists() and h["triangles"] == 50 and msgs and "Mapa pronto" in msgs[-1]
