@@ -85,7 +85,8 @@ cs2coach map de_dust2 de_mirage                 :: só extrai mapas (cache em ma
 - **Quem é você:** crie `jogador.txt` na pasta do projeto com seu nick ou SteamID64 na 1ª linha.
   `analisar.bat` e `ver.bat` passam a usar isso quando não houver `--player`.
 - **Primeira vez em cada mapa:** o programa acha o CS2 (Steam), baixa o Source2Viewer-CLI para
-  `tools\` e exporta o mapa para `maps\<mapa>.cs2map` (~1 min, ~5 MB). Nas próximas vezes é instantâneo.
+  `tools\` e exporta o mapa para `maps\<mapa>.cs2map` (~1 min, 2–8 MB). Nas próximas vezes é instantâneo.
+  Os 9 mapas do Active Duty foram testados (ver "Mapas testados" na Fase 1.6).
   Se não achar o CS2: `--cs2 "...\Counter-Strike Global Offensive\game\csgo"`. Sem mapa, usa a nuvem de pontos.
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
@@ -396,10 +397,42 @@ do CS2 instalado no PC do usuário e o resto é nosso.
    os shaders do CS2 atual (VCS v72) não são suportados, então as texturas das paredes não saem).
 4. `bake`: aplica matrizes dos nós; **eixos: glTF (x, y, z) em metros → CS (z, x, y) / 0,0254**
    (conferido: 97% das posições reais dos jogadores caem sobre um piso; outras orientações dão 19–58%);
-   descarta `SKIP` (blocklight, overlays, fios, cartões de poeira/vapor/luz); simplifica com
-   *vertex clustering* (célula de 6 u: Dust2 4,1 M → 1,07 M triângulos, 5,5 MB); cor por palavra-chave
-   do nome da malha (`PALETTE`).
+   descarta `SKIP` (blocklight, overlays, fios, cartões de poeira/vapor/luz/brilho, metrô fora do mapa);
+   simplifica com *vertex clustering* (célula de 6 u; **vegetação com célula 2×**, `VEG_CELL_MULT`) e, se
+   passar de `MAX_TRIANGLES` (1,6 M ≈ 9,5 MB), refaz com célula 25% maior até 2× (só o Ancient precisou: 9,4 u);
+   cor por palavra-chave do nome da malha (`PALETTE`, primeira que casar ganha; palavras curtas como
+   "fern"/"tree" só valem inteiras, senão "inferno" e "streetlight" viram planta).
+   O clustering usa chaves 1D `int64` (antes `np.unique(axis=0)`, que ordenava linhas como `void` e levava
+   ~80% do tempo): resultado idêntico byte a byte. Só o `bake`: Inferno 417 → 68 s, Anubis 407 → 65 s,
+   Ancient 285 → 135 s (3 passadas por causa do orçamento), Vertigo 24 → 4 s.
 5. Formato `.cs2map` (zlib): `[u32 tamanho][header JSON][int16 xyz][u8 cor][u32 índices]`.
+   O header guarda a `palette` e a `cell` usadas, então mapas antigos continuam abrindo com as cores deles.
+
+**Mapas testados (CS-15, CS2 de out/2026, VRF 20.0)** — `cs2coach map <9 mapas> --force` = 7 min 50 s no total:
+
+| Mapa | Triângulos (entrada → saída) | Célula | Tamanho | Spawns com piso ≤ 40 u / ≤ 80 u |
+|---|---|---|---|---|
+| Dust2 | 4,10 M → 1,03 M | 6 u | 5,5 MB | 90% / 100% (demo real: 92,9% das posições até 16 u, igual à `main`) |
+| Mirage | 1,27 M → 310 k | 6 u | 1,9 MB | 97% / 100% |
+| Inferno | 8,61 M → 1,42 M | 6 u | 8,2 MB | 92,5% / 97,5% (1 spawn fora da área jogável) |
+| Nuke | 3,21 M → 567 k | 6 u | 3,2 MB | 100% / 100% |
+| Ancient | 9,17 M → 1,31 M | 9,4 u | 7,9 MB | 100% / 100% |
+| Anubis | 3,43 M → 1,24 M | 6 u | 7,0 MB | 100% / 100% |
+| Train | 8,11 M → 1,25 M | 6 u | 6,7 MB | 100% / 100% |
+| Overpass | 3,67 M → 805 k | 6 u | 5,0 MB | 100% / 100% |
+| Vertigo | 1,98 M → 377 k | 6 u | 2,0 MB | 100% / 100% |
+
+- **Como conferir os eixos sem demo:** os spawns (`info_player_terrorist/counterterrorist`) saem do entity lump
+  do próprio mapa (`Source2Viewer-CLI -i maps/<mapa>.vpk -f maps/<mapa>/entities/default_ents.vents_c -d`).
+  Conta-se quantos têm um triângulo de piso (normal para cima) logo abaixo. Com os eixos trocados/espelhados
+  em torno da origem (−X, −Y, X↔Y…), o melhor caso cai para 0–90% (Nuke −Y: 90%, por ser cheio de pisos
+  grandes empilhados); a orientação certa é sempre a maior. Spawns que só acham piso entre 40 e 80 u ficam no alto de escadas.
+- **Radar oficial:** `pak01_dir.vpk` tem `resource/overviews/<mapa>.txt` (`pos_x`, `pos_y`, `scale` do radar
+  1024 px) e `panorama/images/overheadmaps/<mapa>_radar_psd.vtex_c`. Serve para alinhar coisas ao radar no futuro;
+  para conferir eixos não discrimina bem (telhados e terreno fora da área jogável também são "piso").
+- **Água:** Nuke (canal), Anubis (mar/canal) e Ancient (lagos) saem com malha de água (`#4d7a88`). A água do
+  canal da Overpass **não** vem no glb (não há malha com esse nome), então lá aparece o fundo do canal.
+- Vertigo: o prédio inteiro vem junto (Z de −992 a 17 798 com o guindaste); a área jogável fica no topo.
 
 **Partida (`playback.py`)**: frames a cada 2 ticks (32 Hz) × jogadores × 10 campos int16
 (`x, y, z, yaw·100, pitch·100, speed, hp, flags, weapon, keys`); `flags` = vivo | CT<<1 | duck(0..15)<<2;
@@ -438,6 +471,8 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades` (testes e depuração).
 
 **Limitações**: sem texturas (ver acima); jogadores são cápsulas (não usamos modelos da Valve);
+cores por nome de malha (Nuke: telhados de metal saem cor de telha porque o nome tem "roof"); no Ancient a copa
+das árvores esconde boa parte do mapa na câmera de cima;
 a interpolação é linear entre frames de 2 ticks. Granadas: o fogo é um disco no ponto do `inferno_startburn`
 (o espalhamento real das chamas e o "buraco" que uma HE abre na smoke não estão na demo por eventos); a smoke não
 se molda às paredes; os rótulos de nome aparecem por cima da smoke (como já acontecia com paredes).

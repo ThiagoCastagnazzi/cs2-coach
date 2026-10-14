@@ -39,27 +39,41 @@ VRF_VERSION = "20.0"
 VRF_URL = "https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{v}/cli-{plat}.zip"
 INCH = 0.0254                  # o glTF do Source2Viewer vem em metros
 DEFAULT_CELL = 6.0             # tamanho da célula de simplificação (u)
+VEG_CELL_MULT = 2.0            # vegetação com célula 2× maior: folhagem com detalhe de 6 u é só ruído aqui
+MAX_TRIANGLES = 1_600_000      # ~9,5 MB; acima disso o mapa é simplificado de novo com célula maior
 # Fora do mapa visual: luz pré-calculada, decals, fios finos, e "cartões" de efeito (poeira, vapor,
 # feixes de luz) que viram velas gigantes sem as texturas transparentes.
 SKIP = re.compile(r"blocklight|overlay|wires?_|_wires|wire_attach|insulator|nodraw|clip|trigger|skybox|sky_|"
-                  r"lightshaft|light_shaft|godray|_steam_|smoke|fog_|nomerge\d+_dust_\d+b?\.", re.I)
+                  r"lightshaft|light_shaft|godray|_steam_|smoke|fog_|glow|nomerge\d*_(?:[a-z]+_)?dust_\d+[a-z]?\.|"
+                  r"subway_train", re.I)   # CS-15: poeira da Anubis, brilho da Vertigo, metrô fora do mapa (Overpass)
 
 # Paleta por palavra-chave no nome da malha (primeira que casar ganha). Cores sRGB.
+# Conferida nos 9 mapas do Active Duty (CS-15): `tree` sem borda pegava "streetlight", `fern` pegava "inferno",
+# `rug` pegava "corrugated", e metal_crate/metal_door/ibeam caíam em madeira por "crate"/"door"/"beam".
 PALETTE: list[tuple[str, str]] = [
-    (r"palm|frond|sumac|agave|plant|tree|bush|foliage|grass|leaf|leaves|ivy|vine|shrub", "#6f7f4b"),
+    (r"palm|frond|sumac|agave|foliage|grass|leaf|leaves|shrub|hedge|banyan|cypress|juniper|acacia|barberry|"
+     r"sagebrush|yucca|(?:^|[^a-z])(?:trees?|plants?|bush|ivy|vines?|weeds?|ferns?|maple|olive|lily|flowers?|trunks?|"
+     r"branch(?:es)?)(?:[^a-z]|$)", "#6f7f4b"),   # palavras curtas só inteiras: "fern" está em "inferno"
+    (r"(?<![a-z])water(?!_?(?:bottle|jug|can|dispenser|ing|tower))|river_water", "#4d7a88"),
     (r"glass|window_glass|windows?_0", "#3f4b55"),
+    (r"metal|steel|iron|corrugated|rusted|ibeam|joist|hvac|duct|conduit|scaffold|machinery|transformer|electric|"
+     r"generator|turbine|tank|locomotive|railcar|catenary|forklift|scissor_lift|elevator|vespa|trike|bicycle|bike|"
+     r"artillery|cannon|apc|fluorescent|flourescent|light_fixture|lighting|gas_meter|gutter|bollard|cable|fuse|"
+     r"rolling_gate|streetlight", "#7d8389"),
     (r"roof_tile|rooftile|tile_roof|terracotta|roof", "#a5674a"),
-    (r"awning|fabric|tarp|sack|laundry|cloth|curtain|rug|carpet|banner", "#b18a5b"),
+    (r"awning|fabric|tarp|sack|laundry|cloth|curtain|(?:^|_)rugs?(?:_|$)|carpet|banner|parasol|umbrella|insulation",
+     "#b18a5b"),
     (r"wood|plank|door|crate|pallet|ladder|cart|platform|forms|beam|fence_wood|barrel_wood|fruit", "#8b6a49"),
     (r"metal|rollup|garbage|dumpster|ac_unit|oil_drum|drum|pole|bars|chainlink|fence|satellite|lantern|lamp|"
      r"bracket|pipe|vent|rail|grate|sign|car|300d|truck|van|bus|wheel|container", "#7d8389"),
     (r"rock|stone|cliff|boulder|gravel|pebble", "#a39886"),
     (r"concrete|cement|curb|sidewalk|asphalt|road|street", "#9d9a92"),
-    (r"plaster|stucco|wall|mudbrick|brick|kasbah|merlon|arch|column|stairs|step|tower|block|trim|frame|pillar|ledge",
+    (r"plaster|stucco|wall|mudbrick|brick|kasbah|merlon|arch|column|stair|step|tower|block|trim|frame|pillar|ledge",
      "#cdb38f"),
     (r"ground|sand|dirt|terrain|floor|blend|soil|mud", "#c4a77f"),
 ]
 DEFAULT_COLOR = "#b9a283"
+VEG = 0                        # índice da vegetação na PALETTE
 
 
 # --------------------------------------------------------------------------- CS2 / ferramentas
@@ -223,24 +237,32 @@ def color_for(name: str) -> int:
 
 def _cluster(cs: np.ndarray, tris: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray]:
     """Vertex clustering: junta vértices na mesma célula (posição = média) e remove triângulos degenerados."""
+    # Chaves 1D int64 em vez de np.unique(axis=0): a ordenação de linhas (dtype void) era ~80% do tempo
+    # (Inferno: 417 s). A ordem das chaves é a mesma ordem lexicográfica, então o resultado é idêntico.
     q = np.floor(cs / cell).astype(np.int64)
-    uq, inv = np.unique(q, axis=0, return_inverse=True)
+    q -= q.min(axis=0)
+    span = q.max(axis=0) + 1
+    key = (q[:, 0] * span[1] + q[:, 1]) * span[2] + q[:, 2]
+    _, inv = np.unique(key, return_inverse=True)
     inv = inv.reshape(-1)
-    pos = np.zeros((len(uq), 3)); cnt = np.zeros(len(uq))
-    np.add.at(pos, inv, cs); np.add.at(cnt, inv, 1)
-    pos /= cnt[:, None]
+    n = int(inv.max()) + 1 if len(inv) else 0
+    cnt = np.bincount(inv, minlength=n)
+    pos = np.stack([np.bincount(inv, cs[:, k], n) for k in range(3)], axis=1) / cnt[:, None]
     t = inv[tris]
     ok = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
     t = t[ok]
     if len(t):
-        _, keep = np.unique(np.sort(t, axis=1), axis=0, return_index=True)
+        s = np.sort(t, axis=1)
+        if n < 2_000_000:                    # n³ cabe em int64
+            _, keep = np.unique((s[:, 0] * n + s[:, 1]) * n + s[:, 2], return_index=True)
+        else:
+            _, keep = np.unique(s, axis=0, return_index=True)
         t = t[np.sort(keep)]
     return pos, t
 
 
-def bake(glb: Path, out: Path, map_name: str, cell: float = DEFAULT_CELL, log=print) -> dict:
-    js, binbuf = _read_glb(glb)
-    mats = _world_matrices(js)
+def _simplify(js, binbuf, mats, cell: float):
+    """Todas as malhas → (posições, cor por vértice, triângulos, nº de triângulos de entrada)."""
     all_pos, all_col, all_idx = [], [], []
     base = 0
     tris_in = 0
@@ -253,6 +275,7 @@ def bake(glb: Path, out: Path, map_name: str, cell: float = DEFAULT_CELL, log=pr
             continue
         M = mats[ni]
         col = color_for(name)
+        c = cell * VEG_CELL_MULT if col == VEG else cell
         for prim in mesh["primitives"]:
             if "indices" not in prim or prim.get("mode", 4) != 4:
                 continue
@@ -263,7 +286,7 @@ def bake(glb: Path, out: Path, map_name: str, cell: float = DEFAULT_CELL, log=pr
             # glTF do Source2Viewer (Y-cima, metros) → CS (Z-cima, polegadas). Eixo conferido
             # contra posições reais dos jogadores: 97% caem sobre um piso (ver CLAUDE.md).
             cs = np.stack([W[:, 2], W[:, 0], W[:, 1]], axis=1) / INCH
-            pos, t = _cluster(cs, I, cell)
+            pos, t = _cluster(cs, I, c)
             if not len(t):
                 continue
             used, remap = np.unique(t.reshape(-1), return_inverse=True)
@@ -272,10 +295,23 @@ def bake(glb: Path, out: Path, map_name: str, cell: float = DEFAULT_CELL, log=pr
             base += len(used)
     if not all_idx:
         raise RuntimeError("Nenhuma geometria aproveitável no glb.")
-    pos = np.concatenate(all_pos); col = np.concatenate(all_col); idx = np.concatenate(all_idx).astype(np.uint32)
+    return (np.concatenate(all_pos), np.concatenate(all_col),
+            np.concatenate(all_idx).astype(np.uint32), tris_in)
+
+
+def bake(glb: Path, out: Path, map_name: str, cell: float = DEFAULT_CELL,
+         max_triangles: int = MAX_TRIANGLES, log=print) -> dict:
+    js, binbuf = _read_glb(glb)
+    mats = _world_matrices(js)
+    c = cell
+    while True:   # mapa pesado demais (Ancient: 2,7 M triângulos, 15 MB) → célula 25% maior, até 2×
+        pos, col, idx, tris_in = _simplify(js, binbuf, mats, c)
+        if len(idx) <= max_triangles or c * 1.25 > cell * 2:
+            break
+        c = round(c * 1.25, 2)
     pos16 = np.clip(np.round(pos), -32767, 32767).astype("<i2")
     header = {
-        "format": "cs2map", "version": 1, "map": map_name, "cell": cell,
+        "format": "cs2map", "version": 1, "map": map_name, "cell": c,
         "vertices": int(len(pos16)), "triangles": int(len(idx)),
         "palette": [c for _, c in PALETTE] + [DEFAULT_COLOR],
         "bounds": {"min": pos16.min(axis=0).tolist(), "max": pos16.max(axis=0).tolist()},
@@ -285,7 +321,8 @@ def bake(glb: Path, out: Path, map_name: str, cell: float = DEFAULT_CELL, log=pr
     raw = struct.pack("<I", len(hb)) + hb + pos16.tobytes() + col.tobytes() + idx.astype("<u4").tobytes()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(zlib.compress(raw, 6))
-    log(f"Mapa pronto: {header['triangles']:,} triângulos (de {tris_in:,}), {out.stat().st_size / 1e6:.1f} MB → {out}")
+    log(f"Mapa pronto: {header['triangles']:,} triângulos (de {tris_in:,}, célula {c:g} u), "
+        f"{out.stat().st_size / 1e6:.1f} MB em {out}")
     return header
 
 
@@ -311,7 +348,7 @@ def ensure_map(map_name: str, maps_dir: Path, tools_dir: Path, cs2: str | None =
     exe = ensure_vrf(tools_dir, vrf, log)
     with tempfile.TemporaryDirectory() as td:
         glb = export_glb(exe, csgo, map_name, Path(td) / f"{map_name}.glb", log)
-        bake(glb, out, map_name, cell, log)
+        bake(glb, out, map_name, cell, log=log)
     return out
 
 
