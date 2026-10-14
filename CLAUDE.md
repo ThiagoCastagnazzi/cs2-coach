@@ -88,10 +88,13 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
 - **Primeira vez em cada mapa:** o programa acha o CS2 (Steam), baixa o Source2Viewer-CLI para
   `tools\` e exporta o mapa para `maps\<mapa>.cs2map` (~1 min, 2–8 MB). Nas próximas vezes é instantâneo.
   Os 9 mapas do Active Duty foram testados (ver "Mapas testados" na Fase 1.6).
+  Se não achar o CS2: `--cs2 "...\Counter-Strike Global Offensive\game\csgo"`. Sem mapa, usa a nuvem de pontos.
 - **Com texturas:** `cs2coach map --textures <mapa>` gera `maps\<mapa>.cs2tex` com as texturas reais do seu CS2.
   O visualizador usa sozinho se o arquivo existir (`cs2coach view --no-textures` volta para o mapa só com cores).
   Precisa do Pillow (`setup.bat` ou `pip install -e ".[dev]"` de novo).
-  Se não achar o CS2: `--cs2 "...\Counter-Strike Global Offensive\game\csgo"`. Sem mapa, usa a nuvem de pontos.
+- **Jogadores com o modelo do CS2:** na 1ª vez, o `cs2coach view` extrai do seu CS2 os agentes padrão (SAS para CT,
+  Phoenix para TR) para `maps\models\` (~6 s, ~11 MB cada), já animados: parado, andando, correndo e agachado
+  nas 4 direções, com a pose de rifle, pistola ou faca conforme a arma na mão. `--no-agents` volta às cápsulas.
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `1` visão do jogador · `2` câmera livre · `3` de cima · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
@@ -207,6 +210,7 @@ cs2-coach/
 │   ├── replay.py           ← dados do mapa 3D e do replay do relatório (binário compacto)
 │   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
 │   ├── maptex.py           ← mapa com texturas (opcional) → maps/<mapa>.cs2tex
+│   ├── models.py           ← agentes do CS2 (glb enxuto com animações) → maps/models/<agente>.glb
 │   ├── playback.py         ← partida inteira em frames (todos os jogadores) para o visualizador
 │   ├── viewer.py           ← servidor local (127.0.0.1) do visualizador
 │   ├── viewer_static/      ← index.html + app.js do visualizador (three.js)
@@ -487,7 +491,28 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
 
 **Navegador (`viewer_static/app.js`)**
 - Mapa: `MeshLambertMaterial` com `flatShading` + cor por vértice, céu/névoa claros, sol + hemisfério.
-- Jogadores: cápsula com "nariz" indicando para onde olha, cor do time, rótulo HTML com nome e HP.
+- Jogadores: **agentes do CS2** (CS-29, abaixo) com rótulo HTML de nome e HP; sem os modelos, cápsula com
+  "nariz" indicando para onde olha e cor do time.
+- **Agentes (CS-29, `models.py` + `app.js`):**
+  - Extração: `agents/models/<agente>/<agente>.vmdl_c` de `pak01_dir.vpk` com `--gltf_export_materials
+    --gltf_export_animations --gltf_animation_list <42 nomes>` (o agente completo tem 2.091 animações e 1,1 GB;
+    com a lista: 2,7 s e 12 MB). O glb traz também braços de 1ª pessoa (`firstperson_*`), defuse kit e esqueletos
+    vazios de cada arma (`animation/skeletons/weapons/*.empty_mesh_reference`).
+  - `compact_glb` deixa só `thirdperson_body` + `thirdperson_default_gloves` (SAS 16,5 k / Phoenix 17,7 k
+    triângulos), só a textura de cor (≤ 1024 px, JPEG embutido), sem `TANGENT`/UVs extras, e tira a **translação**
+    do `root_motion`. **A rotação do `root_motion` tem de ficar**: é um quaternion constante
+    `[-0,5, -0,5, -0,5, 0,5]` que converte o Z-cima das animações para o Y-cima do glTF (sem ele o agente deita).
+  - Eixos: o modelo está em metros, Y para cima, olhando para +Z e com a esquerda em +X (conferido pela posição dos
+    olhos e das mãos na pose parada). Na cena: escala 1/(0,0254·100) e +90° em Y, o mesmo mapeamento do mapa.
+  - Animação: um `AnimationMixer` por clone (`SkeletonUtils.clone`, 2 por jogador porque o lado troca no intervalo);
+    pesos = parado ↔ movimento (0–40 u/s), direções n/s/e/w pela velocidade no referencial da mira (posição de
+    4 ticks antes), andar ↔ correr entre 120 e 210 u/s, `crouch_*` com `duck > 0,5`; `timeScale` = velocidade /
+    velocidade do clipe (correr 230, andar 120, agachado 75). O relógio da animação anda com o tick da demo
+    (pausado = parado). Mira para cima/baixo: `spine_2`, `spine_3` e `neck_0` giram −pitch/3 cada em torno do
+    eixo "direita" do jogador. Materiais clonados por jogador (raio-X e destaque do jogador da câmera).
+  - Qual agente: o pawn tem `CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_hModel` (handle de 64 bits). Na demo de
+    teste é um valor por time (todos os TR iguais, todos os CT iguais) e não bate com MurmurHash2/64 do caminho
+    do modelo; por isso o agente é o padrão de cada time. `CCSPlayerPawn.m_iItemDefinitionIndex` (5030–5034) é a luva.
 - Câmeras: visão do jogador (olho, yaw/pitch, FOV 74° vertical ≈ 90° do CS em 4:3), livre (OrbitControls), de cima.
 - Traçantes: linha do olho na direção da mira nos 6 ticks após cada tiro (amarelo = jogador analisado).
 - Placar "VOCÊ × ELES" calculado pelo lado do jogador em cada round; relógio 1:55; kill feed de 5 s.
@@ -506,10 +531,13 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
 - Câmera "de cima" faz `lookAt` no alvo a cada frame (antes só a câmera livre orientava a vista, e entrar direto
   em `?cam=top` deixava a câmera olhando para o horizonte).
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades` (testes e depuração).
+- `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
+  (three r170), mapeados no importmap do `index.html`.
 
 **Limitações**: o mapa com texturas é opcional (`--textures`) e usa só a textura de cor: camadas de blend
 (segunda textura pintada por vértice), normal map e detalhes não entram; alguns decals de sujeira com
-transparência aparecem como manchas escuras ao pé das paredes; jogadores são cápsulas (não usamos modelos da Valve);
+transparência aparecem como manchas escuras ao pé das paredes; os agentes são sempre o padrão do time (SAS/Phoenix),
+não seguram arma em 3ª pessoa, não pulam (não há "no ar" nos frames) e o tronco não gira separado das pernas;
 cores por nome de malha (Nuke: telhados de metal saem cor de telha porque o nome tem "roof"); no Ancient a copa
 das árvores esconde boa parte do mapa na câmera de cima;
 a interpolação é linear entre frames de 2 ticks. Granadas: o fogo é um disco no ponto do `inferno_startburn`

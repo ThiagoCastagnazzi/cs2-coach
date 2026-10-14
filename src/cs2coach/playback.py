@@ -20,7 +20,7 @@ import pandas as pd
 from .config import DEFAULT_CONFIG, MS_PER_TICK, AnalysisConfig
 from .detectors.movement import CATEGORIES, INACCURATE, LABELS
 from .parsing import KEY_NAMES
-from .weapons import WEAPONS, display_name
+from .weapons import WEAPONS, anim_kind, display_name
 
 STEP = 2
 FIELD_NAMES = ["x", "y", "z", "yaw100", "pitch100", "speed", "hp", "flags", "weapon", "keys"]
@@ -138,6 +138,7 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
         "focus": [pid(p) for p in focus],
         "weapons": weapons,
         "weapon_max_speed": {w: speeds_by_weapon.get(w) for w in weapons},
+        "weapon_kind": {w: anim_kind(w) for w in weapons},      # animação do agente (CS-29)
         "accurate_ratio": cfg.accurate_speed_ratio,
         "rounds": rounds, "kills": kills, "shots": shot_ev,
         "mistakes": mistakes, "categories": CATEGORIES, "labels": LABELS,
