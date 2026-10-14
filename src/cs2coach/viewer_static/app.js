@@ -252,7 +252,12 @@ function poseAgent(ag, s, vx, vy, kind, dtAnim) {
     ag.mixer.timeScale = Math.max(0.4, Math.min(1.6, sp / nominal));
   } else ag.mixer.timeScale = 1;
   for (const [name, a] of Object.entries(ag.actions)) a.setEffectiveWeight(w[name] || 0);
+  // O mixer só regrava um osso quando o valor do clipe muda. Parado ou pausado ele não regrava a coluna, e a mira
+  // somada no frame anterior ganhava mais uma volta a cada frame (o tronco girava sem parar, CS-42). Por isso a
+  // coluna volta à pose do clipe antes do mixer, e a mira é aplicada sempre sobre ela.
+  for (const b of ag.bones) if (b.userData.clipPose) b.quaternion.copy(b.userData.clipPose);
   ag.mixer.update(dtAnim);
+  for (const b of ag.bones) (b.userData.clipPose ||= new THREE.Quaternion()).copy(b.quaternion);
   // mira para cima/baixo: dobra a coluna e o pescoço em torno do eixo "direita" do jogador
   if (ag.bones.length) {
     ag.root.updateMatrixWorld(true);
@@ -290,15 +295,10 @@ async function buildViewmodel(team, wname) {
   const w = SkeletonUtils.clone(wpn.scene); w.updateMatrixWorld(true);
   const skel = wd.skeleton;
   const ag1 = skel && w.getObjectByName(`${skel}__ag1_hand_r`), wb = skel && w.getObjectByName(`${skel}__weapon`);
-  // T(weapon) = mão · Rz(180°) · ag1⁻¹ · weapon. O giro de 180° em Z no referencial da mão faz o papel do
-  // "attachment" da mão do CS2 (não vem no glTF): achado testando as 24 rotações de eixo em AK, Glock, AWP e M4A1-S
-  // e pontuando cano para frente + arma em pé + mão esquerda perto; é a única que acerta as três nas quatro armas.
-  // Facas são modeladas com a lâmina no eixo X (armas de fogo: cano em Z), então têm a própria rotação, achada do
-  // mesmo jeito (ponta da lâmina para frente/cima a partir da mão direita em 9 facas).
-  const knife = (meta.weapon_kind || {})[wname] === 'knife';
-  const hold = knife ? new THREE.Matrix4().set(0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1)
-    : new THREE.Matrix4().makeRotationZ(Math.PI);
-  const offset = ag1 && wb ? hold.multiply(_m2.copy(ag1.matrixWorld).invert()).multiply(wb.matrixWorld) : null;
+  // T(weapon) = mão · attachment · ag1⁻¹ · weapon: o cabo da arma (`ag1_hand_r`) vai no attachment `weapon_hand_r`
+  // do agente, o mesmo para armas, facas, granadas e C4 (CS-42; ver `models.weapon_hand_matrix`)
+  const offset = ag1 && wb && tv.hand ? new THREE.Matrix4().fromArray(tv.hand)
+    .multiply(_m2.copy(ag1.matrixWorld).invert()).multiply(wb.matrixWorld) : null;
   const meshes = [];
   w.traverse(o => { if (o.isMesh) meshes.push(o); });
   for (const o of meshes) {

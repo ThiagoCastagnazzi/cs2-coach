@@ -65,7 +65,7 @@ def prepare(match, player_filter: str | None, map_file: Path | None,
                 files[f"/api/vm/{team}/{key}.glb"] = Path(w["anims"])
                 ws[name] = {"mesh": f"/api/vm/weapons/{key}.glb", "anims": f"/api/vm/{team}/{key}.glb",
                             "clips": w["clips"], "skeleton": w["skeleton"]}
-            vm[team] = {"arms": f"/api/vm/{team}/arms.glb", "weapons": ws}
+            vm[team] = {"arms": f"/api/vm/{team}/arms.glb", "weapons": ws, "hand": d.get("hand")}
         meta["viewmodels"] = vm
         files["/api/meta.json"] = json.dumps(meta, ensure_ascii=False).encode()
     if meta["has_map_tex"]:
