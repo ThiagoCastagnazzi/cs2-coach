@@ -263,6 +263,116 @@ function poseAgent(ag, s, vx, vy, kind, dtAnim) {
   }
 }
 
+// ------------------------------------------------------------------ arma na mão (CS-30)
+// Cena própria desenhada por cima da visão do jogador (não atravessa paredes). Espaço das animações de 1ª pessoa:
+// metros, olho na origem, frente +Z, cima +Y. A câmera olha para −Z, então os braços giram 180° em Y.
+// A arma é presa nos ossos `<esq>__*` dos braços e, a cada frame, o esqueleto dela é posto de forma que o
+// `ag1_hand_r` da arma coincida com o `hand_R` dos braços (girado 180° em Z; é assim que a mão segura a arma).
+const VM = meta.viewmodels;
+const vmScene = new THREE.Scene();
+// 68° de FOV vertical (o viewmodel_fov padrão do CS2): comparado com 54° e 76° nos prints, é o que deixa a AK no
+// canto inferior direito com o cano perto do centro, como no jogo
+const vmCam = new THREE.PerspectiveCamera(68, 1, 0.01, 10);
+vmScene.add(new THREE.HemisphereLight('#eef2f8', '#6d5f4c', 1.8));
+{ const sun = new THREE.DirectionalLight('#ffe4bf', 2.2); sun.position.set(-1, 2, 1.5); vmScene.add(sun); }
+const vmLoader = new GLTFLoader(), vmCache = {};
+const loadVM = url => (vmCache[url] ||= vmLoader.loadAsync(url));
+const _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
+let vm = null, vmKey = '', vmLoading = '';
+async function buildViewmodel(team, wname) {
+  const tv = VM[team], wd = tv.weapons[wname];
+  const [arms, anims, wpn] = await Promise.all([loadVM(tv.arms), loadVM(wd.anims), loadVM(wd.mesh)]);
+  const root = SkeletonUtils.clone(arms.scene);
+  const holder = new THREE.Group(); holder.rotation.y = Math.PI; holder.add(root); vmScene.add(holder);
+  // malha da arma presa nos ossos dos braços com o mesmo nome (os que faltarem continuam os da própria arma)
+  const w = SkeletonUtils.clone(wpn.scene); w.updateMatrixWorld(true);
+  const skel = wd.skeleton;
+  const ag1 = skel && w.getObjectByName(`${skel}__ag1_hand_r`), wb = skel && w.getObjectByName(`${skel}__weapon`);
+  // T(weapon) = mão · Rz(180°) · ag1⁻¹ · weapon. O giro de 180° em Z no referencial da mão faz o papel do
+  // "attachment" da mão do CS2 (não vem no glTF): achado testando as 24 rotações de eixo em AK, Glock, AWP e M4A1-S
+  // e pontuando cano para frente + arma em pé + mão esquerda perto; é a única que acerta as três nas quatro armas.
+  // Facas são modeladas com a lâmina no eixo X (armas de fogo: cano em Z), então têm a própria rotação, achada do
+  // mesmo jeito (ponta da lâmina para frente/cima a partir da mão direita em 9 facas).
+  const knife = (meta.weapon_kind || {})[wname] === 'knife';
+  const hold = knife ? new THREE.Matrix4().set(0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1)
+    : new THREE.Matrix4().makeRotationZ(Math.PI);
+  const offset = ag1 && wb ? hold.multiply(_m2.copy(ag1.matrixWorld).invert()).multiply(wb.matrixWorld) : null;
+  const meshes = [];
+  w.traverse(o => { if (o.isMesh) meshes.push(o); });
+  for (const o of meshes) {
+    o.frustumCulled = false;
+    if (o.isSkinnedMesh && skel) {
+      const bones = o.skeleton.bones.map(b => root.getObjectByName(b.name) || b);
+      o.bindMode = THREE.DetachedBindMode;
+      o.bind(new THREE.Skeleton(bones, o.skeleton.boneInverses), new THREE.Matrix4());
+      o.removeFromParent(); vmScene.add(o); o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1);
+    }
+  }
+  if (!skel) { holder.add(w); }                    // sem esqueleto conhecido: arma solta na origem (raro)
+  root.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+  const mixer = new THREE.AnimationMixer(root);
+  const acts = {};
+  for (const [kind, name] of Object.entries(wd.clips)) {
+    const clip = anims.animations.find(c => c.name === name);
+    if (!clip) continue;
+    const a = mixer.clipAction(clip);
+    if (kind !== 'idle') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = false; }
+    acts[kind] = a;
+  }
+  acts.idle?.play();
+  mixer.addEventListener('finished', () => { acts.idle?.setEffectiveWeight(1); });
+  const wbone = skel && root.getObjectByName(`${skel}__weapon`);
+  return { team, wname, holder, root, meshes, mixer, acts, hand: root.getObjectByName('hand_R'), wbone, offset };
+}
+function disposeViewmodel(v) { if (!v) return; vmScene.remove(v.holder); for (const o of v.meshes) o.removeFromParent(); }
+function vmPlay(kind) {
+  if (!vm || !vm.acts[kind]) return;
+  for (const k of ['shoot', 'reload', 'draw']) if (k !== kind) vm.acts[k]?.stop();
+  vm.acts.idle?.setEffectiveWeight(0);
+  vm.acts[kind].reset().setEffectiveWeight(1).play();
+}
+/** Escolhe/atualiza a arma da visão: carrega sob demanda, saca na troca, atira e recarrega junto com a demo. */
+let vmLastTick = 0, vmLastKeys = 0;
+function updateViewmodel(s, dtAnim) {
+  const team = s.ct ? 'ct' : 't';
+  const wname = s.weapon >= 0 ? meta.weapons[s.weapon] : '';
+  const key = `${team}|${wname}`;
+  const ok = VM && VM[team] && VM[team].weapons[wname];
+  if (key !== vmKey) {
+    vmKey = key;
+    disposeViewmodel(vm); vm = null;
+    if (ok && vmLoading !== key) {
+      vmLoading = key;
+      buildViewmodel(team, wname).then(v => {
+        if (vmKey !== key) { disposeViewmodel(v); return; }
+        vm = v;
+        if (playing) vmPlay('draw');                  // pausado/pulando na linha do tempo: já entra pronta (idle)
+      }).catch(e => console.warn('Arma na mão indisponível', wname, e)).finally(() => { if (vmLoading === key) vmLoading = ''; });
+    }
+  }
+  if (!vm) return;
+  // tiros e recarga do jogador da câmera entre o frame anterior e este (só andando para frente)
+  if (tick > vmLastTick && tick - vmLastTick < 64) {
+    let i = upperBound(shotTicks, vmLastTick);
+    while (i < shotTicks.length && shotTicks[i] <= tick) { if (meta.shots[i][1] === pov) { vmPlay('shoot'); break; } i++; }
+    if (HAS_KEYS) {
+      const k = keysAt(pov, tick);
+      if ((k & KBIT.RELOAD) && !(vmLastKeys & KBIT.RELOAD)) vmPlay('reload');
+      vmLastKeys = k;
+    }
+  }
+  vmLastTick = tick;
+  vm.mixer.update(dtAnim);
+  if (vm.wbone && vm.offset && vm.hand) {        // T = mão · offset; raiz do esqueleto da arma = T · local(weapon)⁻¹
+    vm.holder.updateMatrixWorld(true);
+    const skelRoot = vm.wbone.parent;
+    _m1.multiplyMatrices(vm.hand.matrixWorld, vm.offset).multiply(_m2.copy(vm.wbone.matrix).invert());
+    _m1.premultiply(_m2.copy(skelRoot.parent.matrixWorld).invert());
+    _m1.decompose(skelRoot.position, skelRoot.quaternion, skelRoot.scale);
+    skelRoot.updateMatrixWorld(true);
+  }
+}
+
 // malhas dos jogadores
 const capsule = new THREE.CapsuleGeometry(0.16, 0.42, 4, 12);
 const nose = new THREE.BoxGeometry(0.22, 0.05, 0.05); nose.translate(0.16, 0, 0);
@@ -418,7 +528,7 @@ function updateNades(t) {
 
 // ------------------------------------------------------------------ estado da UI
 const focusIdx = meta.focus.length ? meta.focus[0] : 0;
-let lastAnimTick = 0;
+let lastAnimTick = 0, vmOn = false;
 let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
 let activeMistake = null, mistakeReached = false;
 const mistakes = meta.mistakes;
@@ -730,6 +840,9 @@ function update() {
     const p = toV(ps.x, ps.y, ps.z, v1);
     controls.target.copy(p); camera.position.set(p.x + 0.01, p.y + 22, p.z);
   }
+  // arma na mão (só na visão do jogador, vivo)
+  vmOn = !!VM && cam === 'pov' && ps.present && ps.alive;
+  if (vmOn) updateViewmodel(ps, dtAnim);
   // HUD
   if (ps.present) paintKeys(pov, tick);
   if (ps.present) {
@@ -797,6 +910,7 @@ function upperBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  vmCam.aspect = w / h; vmCam.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(stage); resize();
 const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -821,6 +935,9 @@ function loop(now) {
   update();
   if (cam === 'top') camera.lookAt(controls.target);   // de cima: sem OrbitControls, orienta à mão
   renderer.render(scene, camera);
+  if (vmOn && vm) {                                   // arma na mão por cima, com o próprio z-buffer
+    renderer.autoClear = false; renderer.clearDepth(); renderer.render(vmScene, vmCam); renderer.autoClear = true;
+  }
 }
 
 // gancho para testes automáticos e para depurar no console

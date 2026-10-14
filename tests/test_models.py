@@ -120,3 +120,80 @@ def test_viewer_serve_os_agentes(tmp_path):
     assert files["/api/agent_t.glb"] == b"glTF-t" and meta["weapon_kind"]["AK-47"] == "rifle"
     # faltando um time → cápsulas
     assert json.loads(prepare(m, None, None, None, {"ct": ct})["/api/meta.json"])["agents"] is None
+
+
+# ------------------------------------------------------------------ arma na mão (CS-30)
+
+def test_pick_clips_escolhe_idle_tiro_recarga_saque():
+    from cs2coach.models import pick_clips
+    base = "animation/anims/viewmodel/rifle/rifle_ak/"
+    clips = [base + n for n in ("idle_ak", "shoot1_ak", "reload_ak", "draw_ak", "lookat01_draw_ak", "idle2_ak")]
+    clips += ["animation/anims/viewmodel/rifle/rifle_ssg08/idle_ssg08_lgcy", "animation/anims/viewmodel/rifle/rifle_ssg08/idle_ssg08",
+              "animation/anims/viewmodel/rifle/rifle_xm1014/reload_start_xm1014",
+              "animation/anims/viewmodel/knife/knife_default_t/light_miss1_default_t"]
+    assert pick_clips(clips, "rifle/rifle_ak") == {k: base + v for k, v in
+                                                    {"idle": "idle_ak", "shoot": "shoot1_ak", "reload": "reload_ak",
+                                                     "draw": "draw_ak"}.items()}
+    assert pick_clips(clips, "rifle/rifle_ssg08")["idle"].endswith("/idle_ssg08")       # sem o _lgcy
+    assert "reload" not in pick_clips(clips, "rifle/rifle_xm1014")                       # reload_start não é recarga inteira
+    assert pick_clips(clips, "knife/knife_default_t")["shoot"].endswith("light_miss1_default_t")
+
+
+def test_esqueleto_da_arma_pelo_clipe():
+    from cs2coach.models import _clip_skeleton, _weapon_skeletons
+    js = {"nodes": [{"name": "animation/skeletons/weapons/ak47.vnmskel", "children": [1]},
+                    {"name": "weapon", "children": [2]}, {"name": "clip"},
+                    {"name": "animation/skeletons/weapons/glock18.vnmskel", "children": [4]}, {"name": "weapon"},
+                    {"name": "hand_R"}],
+          "animations": [{"name": "a/idle_ak", "channels": [{"target": {"node": 1}}, {"target": {"node": 2}},
+                                                            {"target": {"node": 5}}]}]}
+    owner = _weapon_skeletons(js)
+    assert owner == {1: "ak47", 2: "ak47", 4: "glock18"}
+    assert _clip_skeleton(js, "a/idle_ak", owner) == "ak47" and _clip_skeleton(js, "nao/existe", owner) is None
+
+
+def test_tabela_de_armas_cobre_os_nomes_da_demo():
+    from cs2coach.models import VIEWMODELS
+    from cs2coach.weapons import WEAPONS
+    faltando = {info.name for info in WEAPONS.values()} - set(VIEWMODELS)
+    assert not faltando, faltando
+    for nome in ["knife", "knife_t", "Karambit", "Smoke Grenade", "C4 Explosive", "Zeus x27"]:
+        assert nome in VIEWMODELS
+    assert all(folder.split("/")[0] in {"rifle", "pistol", "knife", "grenade", "equipment"} for _, folder in VIEWMODELS.values())
+
+
+def test_compact_glb_so_animacoes_e_canais(tmp_path):
+    Image.new("RGB", (64, 64)).save(tmp_path / "c.png")
+    _glb_agente(tmp_path / "x.glb", "c.png")
+    js_in, _ = _ler(tmp_path / "x.glb")
+    nome = js_in["animations"][0]["name"]
+    compact_glb(tmp_path / "x.glb", tmp_path / "a.glb", meshes=None, drop_channels=(), rename={2: "ak47__pelvis"},
+                anims={nome: "idle_ak"}, channel_ok=lambda n, p: p != "translation")
+    js, _ = _ler(tmp_path / "a.glb")
+    assert "meshes" not in js or not js["meshes"]                                   # só nós + animação
+    assert js["nodes"][2]["name"] == "ak47__pelvis"
+    a = js["animations"][0]
+    assert a["name"] == "idle_ak" and {c["target"]["path"] for c in a["channels"]} == {"rotation"}
+    compact_glb(tmp_path / "x.glb", tmp_path / "b.glb", anims={})
+    assert "animations" not in _ler(tmp_path / "b.glb")[0]
+
+
+def test_viewer_serve_a_arma_na_mao_sob_demanda(tmp_path):
+    from cs2coach.viewer import prepare
+    from tests.test_replay import make_match
+    m = make_match()
+    m.ticks = m.ticks.assign(health=100, duck=0.0, weapon=pd.Categorical(["AK-47"] * len(m.ticks)))
+    f = {}
+    for nome in ("ct.glb", "t.glb", "arms_ct.glb", "arms_t.glb", "ak.glb", "ak_ct.glb", "ak_t.glb"):
+        f[nome] = tmp_path / nome
+        f[nome].write_bytes(nome.encode())
+    vm = {team: {"arms": f[f"arms_{team}.glb"],
+                 "weapons": {"AK-47": {"glb": f["ak.glb"], "anims": f[f"ak_{team}.glb"],
+                                       "clips": {"idle": "idle_ak"}, "skeleton": "ak47"}}} for team in ("ct", "t")}
+    files = prepare(m, None, None, None, {"ct": f["ct.glb"], "t": f["t.glb"]}, vm)
+    meta = json.loads(files["/api/meta.json"])
+    ak = meta["viewmodels"]["t"]["weapons"]["AK-47"]
+    assert ak == {"mesh": "/api/vm/weapons/ak.glb", "anims": "/api/vm/t/ak.glb", "clips": {"idle": "idle_ak"}, "skeleton": "ak47"}
+    assert meta["viewmodels"]["ct"]["arms"] == "/api/vm/ct/arms.glb"
+    assert files["/api/vm/t/ak.glb"] == f["ak_t.glb"]                               # Path: lido só quando pedido
+    assert json.loads(prepare(m, None, None, None, None, None)["/api/meta.json"])["viewmodels"] is None
