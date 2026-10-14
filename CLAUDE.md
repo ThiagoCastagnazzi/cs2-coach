@@ -152,6 +152,11 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   Clicar num erro volta 2,5 s, mostra na **visão do jogador** em 0,5× (0,25× perto do tiro), **pausa no
   tick do tiro** e abre um cartão com o que aconteceu, a velocidade × limite e um mini-gráfico.
   "Ver de fora" troca para a câmera livre para ver a cena de cima/atrás.
+- **Erros e duelos de quem você está vendo (CS-54):** o painel ("Meus erros"/"Meus duelos" no ★ do `jogador.txt`;
+  "Erros de <nome>"/"Duelos de <nome>" nos outros), as contagens, as marcas da linha do tempo (abates, mortes, erros,
+  duelos) e o "próximo erro" seguem o jogador da câmera; trocar (lista, seletor, 1–0, Q/R, clique no boneco) refaz
+  tudo. Por isso o `meta.mistakes` traz os primeiros tiros de **todos** os jogadores (com fantasma e duelo; Dust2:
+  744 tiros, meta.json 1,2 MB) e o `meta.duel_summary.players` todos. Os botões de round (K, morreu) continuam do ★.
 - **Meus duelos (CS-51):** botão ao lado de "Meus erros" (no celular, o seletor Erros | Duelos dentro do painel).
   Resumo (duelos, % vencidos, % em que viu primeiro, % vencidos vendo primeiro × a partida) e a lista (round,
   adversário, quem viu primeiro, distância, venceu/perdeu). Clicar volta 1 s antes de os dois se verem, na **Visão**
