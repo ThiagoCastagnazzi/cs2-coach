@@ -149,7 +149,7 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   vermelho = HE, laranja = molotov/incendiária), a smoke vira uma nuvem cinza (~144 u de raio) pelo tempo
   real dela, o molotov um disco laranja no chão, e flash/HE um estouro curto. O botão "Granadas" (ou `G`) esconde tudo.
 - **Meus erros:** a lista (Para rever / Imprecisos / Todos) e os pontos vermelhos na linha do tempo.
-  Clicar num erro volta 2,5 s, mostra (na câmera em que você estiver, CS-55) em 0,5× (0,25× perto do tiro), **pausa no
+  Clicar num erro volta 2,5 s, mostra (na câmera e na velocidade em que você estiver, CS-55/CS-57), **pausa no
   tick do tiro** e abre um cartão com o que aconteceu, a velocidade × limite e um mini-gráfico.
   "Ver de fora" troca para a câmera livre para ver a cena de cima/atrás.
 - **Erros e duelos de quem você está vendo (CS-54):** o painel ("Meus erros"/"Meus duelos" no ★ do `jogador.txt`;
@@ -634,8 +634,9 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 - Câmeras: visão do jogador (olho, yaw/pitch, FOV 74° vertical ≈ 90° do CS em 4:3), livre (OrbitControls), de cima.
 - Traçantes: linha do olho na direção da mira nos 6 ticks após cada tiro (amarelo = jogador analisado).
 - Placar "VOCÊ × ELES" calculado pelo lado do jogador em cada round; relógio 1:55; kill feed de 5 s.
-- Modo erros: `playMistake` → POV, volta 160 ticks, 0,5× e 0,25× nos últimos 40 ticks; pausa no tick do
-  tiro e mostra o cartão. Teclado (E, ←/→) troca sem animação; mouse anima a câmera (450 ms).
+- Modo erros: `playMistake` volta 160 ticks e toca na velocidade escolhida; pausa no tick do
+  tiro e mostra o cartão. **A velocidade só muda pelos botões 0,25×…4× (CS-57)**: rever erro/duelo e fechar o
+  cartão não mexem nela (antes forçavam 0,5×/1× e caíam para 0,25× nos últimos 40 ticks), igual à câmera (CS-55). Teclado (E, ←/→) troca sem animação; mouse anima a câmera (450 ms).
 - **Teclas (CS-24):** overlay de teclado (W A S D, Shift, Ctrl, Espaço, M1, M2, R, E) do jogador da câmera, no canto
   inferior direito (no celular, à esquerda acima do medidor, e some com o cartão aberto). Acende sem transição
   (é dado do tick). O cartão do erro ganha faixas tick a tick das teclas alinhadas ao mini-gráfico de velocidade
