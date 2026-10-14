@@ -133,6 +133,40 @@ body.roster-off .roster { display: none; }
 @media (max-width: 760px) { .roster { display: none; } body.roster-on .roster { display: grid; top: 54px; width: min(284px, calc(100% - 24px)); } }
 @media (max-height: 940px) { body.card-on .roster { display: none; } }
 
+/* configurações, atalhos e aviso (CS-34) */
+.pill.icon { width: 36px; padding: 0; justify-content: center; }
+.pill[aria-expanded="true"] { background: rgba(57,135,229,0.28); box-shadow: 0 0 0 1px rgba(57,135,229,0.55), var(--shadow-float); }
+.sheet { position: absolute; top: 58px; right: 12px; width: 312px; max-height: calc(100% - 70px); overflow-y: auto; z-index: 8; border-radius: 16px; padding: 14px 14px 12px; display: none; transform-origin: top right; }
+.sheet.on { display: block; animation: drop 180ms var(--ease-out); }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+.sheet h2 { margin: 0 0 2px; font-size: 15px; } .sheet h3 { margin: 12px 0 4px; font-size: 11px; letter-spacing: .06em; color: var(--ink-3); font-weight: 650; text-transform: uppercase; }
+.sw { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 6px 8px; margin: 0 -8px; width: calc(100% + 16px); border: 0; border-radius: 9px; background: transparent; cursor: pointer; text-align: left; font-size: 13px; }
+.sw small { display: block; color: var(--ink-3); font-size: 11.5px; }
+.sw .tr2 { flex-shrink: 0; width: 34px; height: 20px; border-radius: 999px; background: var(--raise-3); position: relative; transition: background-color 160ms ease; }
+.sw .tr2::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #d9d8d3; transition: transform 160ms var(--ease-out); }
+.sw[aria-checked="true"] .tr2 { background: var(--accent); } .sw[aria-checked="true"] .tr2::after { transform: translateX(14px); background: #fff; }
+.seg2 { display: flex; gap: 2px; padding: 2px; background: var(--raise-2); border-radius: 9px; margin: 2px 0 6px; }
+.seg2 button { flex: 1; height: 28px; border: 0; background: transparent; color: var(--ink-3); border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 550; }
+.seg2 button[aria-pressed="true"] { background: var(--raise-3); color: var(--ink); }
+.rng { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; font-size: 13px; margin: 4px 0; }
+.rng input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.rng output { font: 600 12px var(--mono); color: var(--ink-2); }
+.sheet .acts2, .modal .acts2 { display: grid; gap: 6px; margin-top: 12px; }
+.btn kbd { font: 600 11px var(--mono); color: var(--ink-3); margin-left: 6px; }
+.modal { position: absolute; inset: 0; z-index: 20; display: none; place-items: center; background: rgba(0,0,0,0.45); padding: 16px; }
+.modal.on { display: grid; animation: fadein 160ms ease; }
+@keyframes fadein { from { opacity: 0; } }
+.modal .box { width: min(620px, 100%); max-height: 100%; overflow-y: auto; border-radius: 18px; padding: 18px 20px; }
+.modal h2 { margin: 0 0 10px; font-size: 16px; }
+.keysgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 20px; }
+.keysgrid div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; box-shadow: inset 0 -1px 0 var(--hair); font-size: 13px; }
+.keysgrid kbd { font: 600 11.5px var(--mono); color: var(--ink); background: var(--raise-3); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+.keysgrid span { color: var(--ink-2); }
+.toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); z-index: 30; padding: 8px 14px; border-radius: 999px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 180ms ease, transform 180ms var(--ease-out); }
+.toast.on { opacity: 1; transform: translate(-50%, 4px); }
+body.keys-off .keys, body.speedo-off .speedo, body.xhair-off .crosshair, body.labels-off .labels { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .sheet.on, .modal.on { animation: none; } .toast { transition: opacity 180ms ease; } .toast.on { transform: translateX(-50%); } .sw .tr2::after { transition: none; } }
+
 /* cartão do erro */
 .mcard { position: absolute; left: 12px; bottom: 92px; width: min(420px, calc(100% - 24px)); z-index: 6; padding: 16px; border-radius: 16px; display: none; }
 .mcard.on { display: block; animation: pop 200ms var(--ease-out); transform-origin: bottom left; }
@@ -239,6 +273,7 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       </div>
       <div class="right-tools">
         <select class="pill glass press" id="povSel" aria-label="Jogador da câmera"></select>
+        <button class="pill glass press icon" id="setBtn" type="button" aria-label="Configurações" aria-expanded="false" aria-controls="settings" title="Configurações"><svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 6.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.6 2.2h2.8l.4 2.1 1.5.9 2-.8 1.4 2.4-1.6 1.4v1.6l1.6 1.4-1.4 2.4-2-.8-1.5.9-.4 2.1H8.6l-.4-2.1-1.5-.9-2 .8-1.4-2.4 1.6-1.4V9.2L3.3 7.8l1.4-2.4 2 .8 1.5-.9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
         <button class="pill glass press" id="errBtn" aria-pressed="false" type="button"><span class="long">Meus erros</span><span class="short">Erros</span> <span class="count" id="errCount">0</span></button>
       </div>
     </div>
@@ -271,6 +306,23 @@ body.panel-on .killfeed { transform: translateX(-372px); }
         <button class="btn press" id="mcClose" type="button">Continuar</button>
       </div>
     </div>
+
+    <div class="sheet glass" id="settings" role="dialog" aria-label="Configurações">
+      <h2>Configurações</h2>
+      <h3>Na tela</h3>
+      <div id="setList"></div>
+      <h3>Câmera</h3>
+      <label class="rng" for="fovIn"><span>Campo de visão</span><output id="fovOut">90°</output><input type="range" id="fovIn" min="70" max="110" step="1" value="90"></label>
+      <div class="acts2">
+        <button class="btn press" id="copyLink" type="button">Copiar link deste momento</button>
+        <button class="btn press" id="helpBtn" type="button">Atalhos do teclado <kbd>?</kbd></button>
+      </div>
+    </div>
+    <div class="modal" id="help" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+      <div class="box glass"><h2 id="helpTitle">Atalhos do teclado</h2><div class="keysgrid" id="helpGrid"></div>
+        <div class="acts2"><button class="btn press" id="helpClose" type="button">Fechar <kbd>Esc</kbd></button></div></div>
+    </div>
+    <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
 
     <div class="keys glass" id="keys" aria-label="Teclas pressionadas" role="img">
       <div class="cap" id="keysCap">TECLAS</div>
