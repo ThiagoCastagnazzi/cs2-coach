@@ -19,7 +19,7 @@ e o roadmap. **Mantenha-o atualizado a cada fase entregue.**
 | 1.5 | Relatório com **mapa 3D (three.js) + replay** de cada primeiro tiro | ✅ pronta |
 | 1.6 | **Visualizador de demo** no navegador com o mapa real do seu CS2, visão do jogador e modo **"Meus erros"** | ✅ pronta |
 | 2 | Crosshair placement + spray control | ⏳ próxima |
-| 3 | Visibilidade, duelos e peeks (aberturas de pixel, wide swing, jiggle) | 🔜 |
+| 3 | Visibilidade, duelos e peeks (aberturas de pixel, wide swing, jiggle) | 🚧 linha de visão pronta (CS-7) |
 | 4 | Sensibilidade + benchmark com demos de pro + modelo de chance de vencer duelo | 🔜 |
 | 5 | Coach com LLM + download automático das demos + histórico multi-partida | 🔜 |
 
@@ -244,6 +244,7 @@ cs2-coach/
 │   ├── analysis.py         ← orquestra detectores, métricas, diagnóstico
 │   ├── replay.py           ← dados do mapa 3D e do replay do relatório (binário compacto)
 │   ├── mapgeo.py           ← extrai o mapa do CS2 (Source2Viewer) → maps/<mapa>.cs2map
+│   ├── visibility.py       ← linha de visão: BVH dos triângulos do .cs2map + smoke (Fase 3)
 │   ├── maptex.py           ← mapa com texturas (opcional) → maps/<mapa>.cs2tex
 │   ├── models.py           ← agentes do CS2 (glb enxuto com animações) → maps/models/<agente>.glb;
 │   │                         braços + armas de 1ª pessoa → maps/models/viewmodels/
@@ -306,6 +307,9 @@ accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit
   smoke/fogo some no `round_start` seguinte.
 - Num tiro que mata, a vítima já aparece `is_alive=False` **no próprio tick** do tiro. Use o tick anterior para saber quem estava vivo.
 - Steamids vêm como **string** nos eventos e como **uint64** no `parse_ticks`. `parsing.py` normaliza.
+- **`approximate_spotted_by`** (`parse_ticks`) = lista de steamids de quem está vendo aquele jogador. É atrasado
+  (até ~32 ticks antes/depois da linha de visão real), a smoke bloqueia, e o campo de visão de quem vê não conta
+  (filtrar por FOV de 90–180° quase não muda nada). `spotted` = alguém do outro time está vendo.
 - `ducking` não vem em todas as demos; use **`duck_amount`** (0..1). Olho = Z + 64 − 18·duck.
 - **`buttons`** (u64 no `parse_ticks`) = teclas apertadas no tick. Bits (`BUTTONMAP` do demoparser2): FIRE 1<<0,
   JUMP 1<<1, DUCK 1<<2, W 1<<3, S 1<<4, USE 1<<5, A 1<<9, D 1<<10, M2 1<<11, RELOAD 1<<13, **Shift (andar) 1<<16**
@@ -662,6 +666,37 @@ a interpolação é linear entre frames de 2 ticks. Granadas: o fogo é um disco
 (o espalhamento real das chamas e o "buraco" que uma HE abre na smoke não estão na demo por eventos); a smoke não
 se molda às paredes; os rótulos de nome aparecem por cima da smoke (como já acontecia com paredes).
 
+## Fase 3: visibilidade (como funciona)
+
+**Linha de visão (`visibility.py`, CS-7).** `Visibility.from_cs2map(maps/<mapa>.cs2map)` monta uma BVH linear dos
+triângulos do mapa (os mesmos do visualizador) e `blocked(a, b)` / `visible(a, b)` respondem para muitos segmentos de
+uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): numpy puro.
+- **BVH:** triângulos ordenados pela curva de Morton do centroide, folhas de 8 (`LEAF`), árvore binária completa
+  montada de baixo para cima (0,4 s para 1 M triângulos). Folhas que sobram repetem o último triângulo.
+- **Consulta:** em largura e vetorizada. Desce todos os raios até o nível de corte (`CUT_DEPTH` = 8 níveis acima das
+  folhas), ordena as subárvores de cada raio pela distância e as visita em rodadas (1ª, 2ª, 3ª–4ª, 5ª–8ª…); o raio sai
+  na primeira parede. Nas folhas, Möller–Trumbore. O primeiro e o último 1 u do segmento ficam de fora (`EPS`).
+  Dust2: ~14 mil raios/s (sem a parada antecipada eram 6 mil; os raios entre inimigos têm ~3000 u e 98% batem).
+- **Pontos:** `eye` = Z + 64 − 18·duck; `chest` = Z + 46 − 12,6·duck. "A vê B" = olho de A vê a cabeça **ou** o peito de B.
+- **Smoke:** `through_smoke(a, b, ticks, smokes)` com `MatchData.effects` (`type == "smoke"`): esfera de 130 u
+  (`SMOKE_RADIUS`) centrada 60 u acima da detonação, ativa de `start` a `end`.
+- **Validação contra o `approximate_spotted_by` (Dust2, 24 rounds, pares de inimigos vivos a cada 16 ticks:
+  272 mil pares, 544 mil raios em 38 s):**
+
+  | | mesmo tick | tolerando ±32 ticks |
+  |---|---|---|
+  | jogo diz "vendo", nós dizemos bloqueado (falso bloqueado) | 12,7% | **2,7%** |
+  | nós dizemos visível (sem smoke), jogo não marca | 50,1% | 32,1% |
+
+  O falso bloqueado é quase todo **atraso** do `spotted` (93% têm linha de visão até 32 ticks antes/depois); onde
+  ele sobra fica nas portas de madeira (Mid, B, Long), que vêm fechadas no mapa exportado. Malha sem simplificar
+  (células de 2 u e 0,5 u, 2,2 M e 3,7 M triângulos) dá o mesmo resultado: não são frestas fechadas pela
+  simplificação. Do "falso visível", 36% atravessavam smoke (agora filtrado) e parte é atraso; o resto é o jogo não
+  marcando com a linha livre (o `spotted` deve usar mais do que geometria). Para duelos isso é o lado seguro: a
+  geometria quase nunca esconde quem estava à vista.
+- Limitações: portas e props são os do mapa exportado (estado inicial); molotov e flash não bloqueiam; só a Dust2 foi
+  validada (é a única demo); a smoke é uma esfera (não se molda às paredes nem abre com HE).
+
 ---
 
 ## Roadmap detalhado
@@ -683,7 +718,7 @@ se molda às paredes; os rótulos de nome aparecem por cima da smoke (como já a
 - Novo módulo: `detectors/spray.py` e tabela `recoil_patterns.py`.
 
 ### Fase 3: visibilidade, duelos e peeks
-- Integrar a checagem de linha de visão (awpy `Visibility` com os `.tri` do mapa).
+- ~~Integrar a checagem de linha de visão~~ ✅ `visibility.py` (CS-7, acima).
 - Criar a tabela `duels`: começa quando A ou B vê o outro e termina em morte/separação.
 - Peeks: velocidade ao ficar exposto, tempo exposto antes do 1º tiro, quem viu primeiro,
   tipo (wide swing / jiggle / repeek), mortes por exposição desnecessária.
