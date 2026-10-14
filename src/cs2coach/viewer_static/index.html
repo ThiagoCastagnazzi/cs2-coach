@@ -108,6 +108,16 @@ body.panel-on .tr-col { transform: translate(-372px, 50px); }   /* killfeed ao l
 
 .crosshair { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); pointer-events: none; z-index: 3; display: none; }
 .pov .crosshair { display: block; }
+/* scope (CS-62): luneta redonda com a altura da tela, preto em volta e as linhas finas cruzando a tela inteira */
+.scope { position: absolute; inset: 0; z-index: 3; pointer-events: none; display: none;
+  background: radial-gradient(circle closest-side, transparent 0 95.5%, rgba(0,0,0,0.75) 98%, #000 100%); }
+body.scoped .scope { display: block; }
+body.scoped .crosshair { display: none !important; }
+.scope i { position: absolute; background: #000; }
+.scope .sx { left: 0; right: 0; top: 50%; height: 1px; margin-top: -0.5px; }
+.scope .sy { top: 0; bottom: 0; left: 50%; width: 1px; margin-left: -0.5px; }
+.scope.dot i { display: none; }                     /* AUG / SG 553: luneta com ponto vermelho, sem as linhas */
+.scope.dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 6px rgba(255,59,48,0.8); }
 
 /* jogador da câmera (CS-59): vida, nome, arma, K/D, velocidade × limite e teclas num painel só, embaixo no meio */
 .obs { position: absolute; left: 50%; bottom: calc(var(--dock) + 8px); transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 16px; padding: 10px 14px; border-radius: 16px; max-width: calc(100% - 24px); }
@@ -397,6 +407,7 @@ body.more-on .more { display: flex; animation: drop 180ms var(--ease-out); }
 <div id="app">
   <div id="stage">
     <div class="labels" id="labels"></div>
+    <div class="scope" id="scope" aria-hidden="true"><i class="sx"></i><i class="sy"></i></div>
     <svg class="crosshair" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6M12 15v6M3 12h6M15 12h6" stroke="rgba(0,0,0,.7)" stroke-width="4" stroke-linecap="square"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6" stroke="#5cff8a" stroke-width="2"/></svg>
 
     <div class="top">

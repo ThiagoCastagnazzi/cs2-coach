@@ -86,6 +86,8 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
     flags = (sel["alive"].to_numpy().astype(np.int16)
              | ((sel["team"].to_numpy() == 3).astype(np.int16) << 1)
              | (np.clip(np.round(sel["duck"].to_numpy() * 15), 0, 15).astype(np.int16) << 2))
+    if "zoom" in sel:                                       # nível de zoom da luneta, bits 6–7 (CS-62)
+        flags = flags | (np.clip(sel["zoom"].to_numpy(), 0, 3).astype(np.int16) << 6)
     if hasattr(sel["weapon"], "cat"):
         wcol = sel["weapon"].cat.codes.to_numpy()          # -1 = sem arma
     else:
