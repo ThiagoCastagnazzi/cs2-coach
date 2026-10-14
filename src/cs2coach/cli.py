@@ -60,10 +60,11 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     for demo in _resolve_demos(args.demos):
         with console.status(f"Lendo {demo.name}..."):
             match = load_demo(demo, include_warmup=args.include_warmup)
-        with console.status("Analisando..."):
+        map_file = None if args.no_duels else _get_duel_map(match.map_name, args)
+        with console.status("Analisando..." + (" (duelos: ~15 s)" if map_file else "")):
             try:
                 report = analyze(match, DEFAULT_CONFIG, player_filter=_default_player(args),
-                                 with_scene=not (args.no_html or args.no_3d))
+                                 with_scene=not (args.no_html or args.no_3d), map_file=map_file)
             except ValueError as e:
                 console.print(f"[red]{e}[/]")
                 sys.exit(1)
@@ -106,6 +107,17 @@ def _get_map(map_name: str, args) -> Path | None:
                           force=getattr(args, "force", False), log=lambda m: console.print(f"[dim]{m}[/]"))
     except Exception as e:  # noqa: BLE001 — o visualizador funciona sem a malha
         console.print(f"[yellow]Não consegui extrair o mapa 3D ({e}). Vou usar a nuvem de pontos.[/]")
+        return None
+
+
+def _get_duel_map(map_name: str, args) -> Path | None:
+    """Malha do mapa para a linha de visão dos duelos (a mesma do visualizador; extraída do CS2 na 1ª vez)."""
+    from .mapgeo import ensure_map
+    try:
+        return ensure_map(map_name, MAPS_DIR, TOOLS_DIR, cs2=getattr(args, "cs2", None),
+                          log=lambda m: console.print(f"[dim]{m}[/]"))
+    except Exception as e:  # noqa: BLE001 — o relatório sai sem os duelos
+        console.print(f"[yellow]Sem o mapa 3D ({e}): o relatório sai sem os duelos.[/]")
         return None
 
 
@@ -205,6 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--open", action="store_true", help="abre o HTML no navegador")
     a.add_argument("--include-warmup", action="store_true", help="inclui o aquecimento")
     a.add_argument("-q", "--quiet", action="store_true", help="não imprime o relatório no terminal")
+    a.add_argument("--no-duels", action="store_true", help="não calcula os duelos (precisa do mapa extraído do CS2)")
+    a.add_argument("--cs2", help="pasta game/csgo do CS2, se não for achada sozinha")
     a.set_defaults(func=cmd_analyze)
 
     v = sub.add_parser("view", help="abre o visualizador 3D da demo no navegador (com seus erros)")

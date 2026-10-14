@@ -19,7 +19,7 @@ e o roadmap. **Mantenha-o atualizado a cada fase entregue.**
 | 1.5 | Relatório com **mapa 3D (three.js) + replay** de cada primeiro tiro | ✅ pronta |
 | 1.6 | **Visualizador de demo** no navegador com o mapa real do seu CS2, visão do jogador e modo **"Meus erros"** | ✅ pronta |
 | 2 | Crosshair placement + spray control | ⏳ próxima |
-| 3 | Visibilidade, duelos e peeks (aberturas de pixel, wide swing, jiggle) | 🚧 linha de visão pronta (CS-7) |
+| 3 | Visibilidade, duelos e peeks (aberturas de pixel, wide swing, jiggle) | 🚧 linha de visão (CS-7) e duelos (CS-19) prontos |
 | 4 | Sensibilidade + benchmark com demos de pro + modelo de chance de vencer duelo | 🔜 |
 | 5 | Coach com LLM + download automático das demos + histórico multi-partida | 🔜 |
 
@@ -63,6 +63,8 @@ cs2coach analyze                                    :: usa a demo mais recente d
 | `--no-html` | não gera HTML |
 | `--no-3d` | HTML sem o mapa 3D / replay (arquivo bem menor) |
 | `--include-warmup` | inclui o aquecimento (padrão: ignora) |
+| `--no-duels` | não calcula os duelos (eles somam ~15 s e precisam do mapa extraído do CS2; sem o mapa, o relatório sai sem eles) |
+| `--cs2` | pasta `game/csgo` do CS2, se não for achada sozinha (para extrair o mapa dos duelos) |
 | `-q, --quiet` | não imprime o relatório no terminal |
 
 ### Onde conseguir demos
@@ -256,7 +258,8 @@ cs2-coach/
 │   ├── viewer_static/      ← index.html + app.js do visualizador (three.js)
 │   ├── detectors/
 │   │   ├── movement.py     ← movimento no tiro / counter-strafe / rajadas
-│   │   └── accuracy.py     ← liga tiro → dano; morreu logo depois?
+│   │   ├── accuracy.py     ← liga tiro → dano; morreu logo depois?
+│   │   └── duels.py        ← tabela de duelos (linha de visão entre inimigos)
 │   └── report/
 │       ├── terminal.py     ← saída no terminal (rich)
 │       ├── html.py         ← HTML (jinja2) e JSON
@@ -293,6 +296,11 @@ cs2-coach/
 
 Depois dos detectores, `shots` ganha: `burst_id, first_shot, bullet_in_burst, max_speed,
 accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit, damage, died_after`.
+
+**Duelos** (`analysis.build_match_duels`, só com o `.cs2map`): um por linha, `round, start, end, a, b, first_seen_by,
+winner, a_first_shot_tick, b_first_shot_tick, distance, a_angle, b_angle` (`a < b`; `first_seen_by`/`winner` = chave do
+jogador ou ""; ângulos = graus entre a mira e o outro no início). O relatório leva o resumo em `report["duels"]`
+(partida) e `players[i]["duels"]` (`duels, won, lost, win_pct, seen_first_pct, win_pct_seen_first`); `None` sem o mapa.
 
 ### Fatos sobre demos de CS2 (verificados com o demoparser2 0.42)
 - Gravadas a **64 ticks/s** (1 tick ≈ 15,6 ms). O subtick não aparece com resolução total.
@@ -728,6 +736,24 @@ uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): nump
 - Limitações: portas e props são os do mapa exportado (estado inicial); molotov e flash não bloqueiam; só a Dust2 foi
   validada (é a única demo); a smoke é uma esfera (não se molda às paredes nem abre com HE).
 
+**Duelos (`detectors/duels.py`, CS-19).** Par de inimigos (a, b) que passam a se ver.
+- **Amostragem:** a cada `duel_step_ticks` (8 = 125 ms) mais o tick **anterior** a cada dano e morte (no tick do
+  abate a vítima já está morta), pares de inimigos vivos até `duel_max_dist` (4500 u). Visão = 1 raio olho↔olho
+  (simétrico: a cabeça de um aparece para o outro), sem smoke no caminho.
+- **Duelo:** amostras visíveis seguidas do mesmo par, juntando buracos de até `duel_gap_ticks` (1 s: jiggle e peek
+  curto não separam). O início é refinado de 2 em 2 ticks. Fim = morte de um dos dois (até 1 s depois da última visão),
+  senão a última visão, limitado a `duel_post_round_ticks` (7 s) depois do `round_end` (exit frags contam; o freeze
+  seguinte não).
+- **`winner`** = quem matou o outro; morte por outro jogador/granada = sem vencedor. **`first_seen_by`** = quem tinha
+  o outro dentro do FOV (`duel_fov_deg` = 90°) no início (os dois: a mira mais perto; nenhum: o primeiro a virar).
+- **Conferido na Dust2 (24 rounds):** 313 duelos em ~15 s (13 por round; 52% terminam em abate). **93,1% dos 174
+  abates com arma de fogo caem num duelo vencido pelo matador**; os 12 de fora: 9 através de smoke, 2 sem linha de
+  visão (wallbang/porta fechada no mapa exportado) e 1 "worldent". **Quem vê primeiro vence 71% dos duelos decididos.**
+  Passos testados: com 16 ticks e sem os ticks de dano/morte, peeks de 4–8 ticks que matavam ficavam fora (88,5%);
+  sem o pós-round, os exit frags ficavam fora.
+- `cs2coach analyze` calcula os duelos sempre que o mapa existe (ou dá para extrair); `--no-duels` desliga
+  (22,6 s × 4,9 s na Dust2). O visualizador ainda não usa (o `prepare` chama o `analyze` sem o mapa).
+
 ---
 
 ## Roadmap detalhado
@@ -750,7 +776,7 @@ uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): nump
 
 ### Fase 3: visibilidade, duelos e peeks
 - ~~Integrar a checagem de linha de visão~~ ✅ `visibility.py` (CS-7, acima).
-- Criar a tabela `duels`: começa quando A ou B vê o outro e termina em morte/separação.
+- ~~Criar a tabela `duels`~~ ✅ `detectors/duels.py` (CS-19, acima).
 - Peeks: velocidade ao ficar exposto, tempo exposto antes do 1º tiro, quem viu primeiro,
   tipo (wide swing / jiggle / repeek), mortes por exposição desnecessária.
 - **Refazer as métricas da Fase 1 só sobre tiros dentro de duelos.**
