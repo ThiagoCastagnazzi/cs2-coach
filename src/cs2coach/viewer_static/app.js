@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 
 const $ = id => document.getElementById(id);
 const S = 1 / 100;                                               // 100 u do CS = 1 unidade three
@@ -63,6 +64,7 @@ const camera = new THREE.PerspectiveCamera(74, 1, 0.02, 600);   // ~90° horizon
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.1; controls.enabled = false;
 
+let mapMesh = null;                                  // malha do mapa (null na nuvem de pontos): colisão da 3ª pessoa
 if (meta.has_map_tex) {
   setLoading('Carregando o mapa com texturas…');
   await loadTextured();
@@ -99,7 +101,7 @@ async function loadMesh() {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
-  scene.add(mesh);
+  scene.add(mesh); mapMesh = mesh;
   daylight();
 }
 
@@ -147,7 +149,7 @@ async function loadTextured() {
       alphaTest: m.alpha === 'MASK' ? m.cutoff : 0, transparent: m.alpha === 'BLEND', depthWrite: m.alpha !== 'BLEND',
     });
   });
-  scene.add(new THREE.Mesh(g, mats));
+  mapMesh = new THREE.Mesh(g, mats); scene.add(mapMesh);
   daylight();
 }
 
@@ -530,7 +532,7 @@ function updateNades(t) {
 const focusIdx = meta.focus.length ? meta.focus[0] : 0;
 let lastAnimTick = 0, vmOn = false;
 let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
-const CAMS = ['pov', 'free', 'top'];
+const CAMS = ['pov', 'third', 'free', 'fly', 'top', 'map'];
 let activeMistake = null, mistakeReached = false;
 const mistakes = meta.mistakes;
 const rounds = meta.rounds;
@@ -672,7 +674,8 @@ const SHORTCUTS = [
   ['Espaço', 'Tocar / pausar'], ['← →', 'Voltar / avançar 5 s'], ['Shift + ← →', 'Um frame'],
   ['[ ]', 'Round anterior / próximo'], ['E', 'Próximo erro (Shift+E: anterior)'],
   ['1 – 5', 'Ver por um TR'], ['6 – 0', 'Ver por um CT'], ['Q / R', 'Jogador vivo anterior / próximo'],
-  ['C', 'Trocar a câmera (Shift+C: volta)'], ['L', 'Mostrar / esconder a lista de jogadores'],
+  ['C', 'Trocar a câmera (Shift+C: volta)'], ['W A S D', 'Voo: andar (arrastar = olhar)'], ['E / Q', 'Voo: subir / descer'],
+  ['Shift', 'Voo: mais rápido (roda: velocidade)'], ['L', 'Mostrar / esconder a lista de jogadores'],
   ['X', 'Raio-X'], ['G', 'Granadas'], ['?', 'Esta ajuda'], ['Esc', 'Fechar painel, cartão ou ajuda'],
 ];
 $('helpGrid').replaceChildren(...SHORTCUTS.map(([k, d]) => { const r = mk('div'); r.append(mk('span', null, d), mk('kbd', null, k)); return r; }));
@@ -758,10 +761,20 @@ $('nextRound').addEventListener('click', () => { clearMistake(); const k = round
 function setRate(r) { rate = r; document.querySelectorAll('#rates button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === r)); }
 document.querySelectorAll('#rates button').forEach(b => b.addEventListener('click', () => setRate(+b.dataset.rate)));
 function setCam(c, animate = true) {
+  const prev = cam;
   cam = c; document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === c));
   document.body.classList.toggle('pov', c === 'pov');
-  controls.enabled = c === 'free';
-  if (c !== 'pov') frameCamera(animate);
+  document.body.classList.toggle('tp', c === 'third');
+  controls.enabled = c === 'free' || c === 'map';
+  // mapa inteiro: arrastar move (não gira), roda dá zoom
+  controls.enableRotate = c !== 'map';
+  controls.mouseButtons.LEFT = c === 'map' ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+  controls.touches.ONE = c === 'map' ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+  flyKeys.clear();
+  if (c === 'free' || c === 'top') frameCamera(animate);
+  else if (c === 'map') frameMap(animate);
+  else if (c === 'fly') startFly(prev);
+  else if (c === 'third') ensureBVH();
 }
 document.querySelectorAll('#cams button').forEach(b => b.addEventListener('click', () => setCam(b.dataset.cam)));
 $('xray').addEventListener('click', () => setXray(!xray));
@@ -780,14 +793,100 @@ function setXray(v) {
 
 // câmera livre / de cima: enquadra o jogador escolhido
 let fly = null;
+function flyTo(target, pos, animate) {
+  if (!animate || REDUCED) { controls.target.copy(target); camera.position.copy(pos); fly = null; return; }
+  fly = { t0: performance.now(), ms: 450, fT: controls.target.clone(), tT: target, fC: camera.position.clone(), tC: pos };
+}
 function frameCamera(animate) {
   const s = stateAt(pov, tick, {}); if (!s.present) return;
   const p = toV(s.x, s.y, s.z);
   const d = new THREE.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
   const target = p.clone().add(new THREE.Vector3(0, 0.5, 0));
-  const pos = cam === 'top' ? p.clone().add(new THREE.Vector3(0.01, 22, 0)) : p.clone().addScaledVector(d, -6).add(new THREE.Vector3(0, 3.5, 0));
-  if (!animate || REDUCED) { controls.target.copy(target); camera.position.copy(pos); fly = null; return; }
-  fly = { t0: performance.now(), ms: 450, fT: controls.target.clone(), tT: target, fC: camera.position.clone(), tC: pos };
+  // de cima com o norte do CS (+Y) para cima na tela: o deslocamento mínimo em +z orienta o lookAt
+  const pos = cam === 'top' ? p.clone().add(new THREE.Vector3(0, 22, 0.01)) : p.clone().addScaledVector(d, -6).add(new THREE.Vector3(0, 3.5, 0));
+  flyTo(target, pos, animate);
+}
+
+// ------------------------------------------------------------------ câmeras novas (CS-36)
+// Mapa inteiro: caixa das posições dos jogadores vivos (amostra a cada 8 frames), norte para cima.
+let mapBox = null;
+function computeMapBox() {
+  const b = new THREE.Box3(), v = new THREE.Vector3();
+  for (let f = 0; f < NF; f += 8) for (let p = 0; p < P; p++) {
+    const fl = raw(f, p, FX.flags), x = raw(f, p, FX.x);
+    if (fl === MISSING || x === MISSING || !(fl & 1)) continue;
+    b.expandByPoint(toV(x, raw(f, p, FX.y), raw(f, p, FX.z), v));
+  }
+  return b.isEmpty() ? new THREE.Box3(new THREE.Vector3(-20, 0, -20), new THREE.Vector3(20, 2, 20)) : b;
+}
+function frameMap(animate) {
+  mapBox ||= computeMapBox();
+  const c = mapBox.getCenter(new THREE.Vector3()), size = mapBox.getSize(new THREE.Vector3());
+  const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
+  const h = Math.max(size.z / 2 / Math.tan(vf / 2), size.x / 2 / Math.tan(hf / 2)) * 1.08 + mapBox.max.y - c.y;
+  flyTo(c, c.clone().add(new THREE.Vector3(0, h, 0.01)), animate);
+}
+// Voo (noclip): WASD anda para onde a câmera olha, E/Q sobe/desce, Shift ×3, arrastar olha, roda muda a velocidade.
+const flyKeys = new Set();
+let flyYaw = 0, flyPitch = 0, flySpeed = 6;           // 6 unidades/s = 600 u/s
+function startFly(prev) {
+  if (prev === 'pov' || prev === 'third') {          // continua de onde o jogador estava, olhando para onde ele olhava
+    const s = stateAt(pov, tick, {}); if (s.present) { eyeOf(s, camera.position); camera.lookAt(v1.copy(camera.position).add(dirOf(s, v2))); }
+  }
+  const d = camera.getWorldDirection(new THREE.Vector3());
+  flyYaw = Math.atan2(-d.x, -d.z); flyPitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+  fly = null;
+}
+const flyDir = (o = new THREE.Vector3()) => o.set(-Math.sin(flyYaw) * Math.cos(flyPitch), Math.sin(flyPitch), -Math.cos(flyYaw) * Math.cos(flyPitch));
+function stepFly(dt) {
+  const f = flyDir(v1), r = v2.set(Math.cos(flyYaw), 0, -Math.sin(flyYaw)), m = new THREE.Vector3();
+  if (flyKeys.has('w')) m.add(f); if (flyKeys.has('s')) m.sub(f);
+  if (flyKeys.has('d')) m.add(r); if (flyKeys.has('a')) m.sub(r);
+  if (flyKeys.has('e')) m.y += 1; if (flyKeys.has('q')) m.y -= 1;
+  if (m.lengthSq() > 0) camera.position.addScaledVector(m.normalize(), flySpeed * (flyKeys.has('shift') ? 3 : 1) * dt);
+  camera.lookAt(v1.copy(camera.position).add(flyDir(v2)));
+}
+{
+  const cv = renderer.domElement; let last = null;
+  cv.addEventListener('pointerdown', e => { if (cam === 'fly') { last = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); } });
+  cv.addEventListener('pointermove', e => {
+    if (cam !== 'fly' || !last || !e.buttons) return;
+    flyYaw -= (e.clientX - last[0]) * 0.004; flyPitch = Math.max(-1.5, Math.min(1.5, flyPitch - (e.clientY - last[1]) * 0.004));
+    last = [e.clientX, e.clientY];
+  });
+  addEventListener('pointerup', () => { last = null; });
+  cv.addEventListener('wheel', e => { if (cam !== 'fly') return; e.preventDefault(); flySpeed = Math.max(1, Math.min(40, flySpeed * (e.deltaY > 0 ? 0.85 : 1.18))); }, { passive: false });
+  addEventListener('keyup', e => flyKeys.delete(e.key.toLowerCase()));
+  addEventListener('blur', () => flyKeys.clear());
+}
+// 3ª pessoa: atrás do ombro direito, seguindo a mira; o raio olho→câmera para antes da parede (BVH do mapa).
+let bvhReady = false;
+const rc = new THREE.Raycaster(); rc.firstHitOnly = true;
+function ensureBVH() {
+  if (bvhReady || !mapMesh) return;
+  bvhReady = true;
+  toast('Preparando a câmera de 3ª pessoa…');
+  setTimeout(() => {
+    const t0 = performance.now();
+    mapMesh.geometry.boundsTree = new MeshBVH(mapMesh.geometry, { indirect: true });   // indirect: não reordena o índice (grupos de material)
+    mapMesh.raycast = acceleratedRaycast;
+    console.info(`BVH do mapa: ${Math.round(performance.now() - t0)} ms`);
+  }, 30);
+}
+const TP_BACK = 1.5, TP_RIGHT = 0.32, TP_UP = 0.18;
+const _tpE = new THREE.Vector3(), _tpD = new THREE.Vector3(), _tpR = new THREE.Vector3(), _tpW = new THREE.Vector3();
+function placeThird(s) {
+  eyeOf(s, _tpE); dirOf(s, _tpD);
+  _tpR.set(Math.sin(s.yaw), 0, Math.cos(s.yaw));                  // direita do jogador na cena
+  _tpW.copy(_tpE).addScaledVector(_tpR, TP_RIGHT).addScaledVector(_tpD, -TP_BACK); _tpW.y += TP_UP;
+  if (mapMesh && mapMesh.geometry.boundsTree) {
+    const dir = v1.copy(_tpW).sub(_tpE), len = dir.length(); dir.normalize();
+    rc.set(_tpE, dir); rc.far = len + 0.2;
+    const hit = rc.intersectObject(mapMesh, false)[0];
+    if (hit) _tpW.copy(_tpE).addScaledVector(dir, Math.max(0.1, hit.distance - 0.18));
+  }
+  camera.position.copy(_tpW);
+  camera.lookAt(v2.copy(_tpE).addScaledVector(_tpD, 6));
 }
 
 // ------------------------------------------------------------------ erros
@@ -925,6 +1024,8 @@ $('mcClose').addEventListener('click', () => { hideCard(); setRate(1); setPlayin
 addEventListener('keydown', e => {
   if ((e.target.closest?.('input, select, textarea') && e.key !== 'Escape') || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key;
+  if (cam === 'fly' && 'wasdeq'.includes(k.toLowerCase()) && k.length === 1) { flyKeys.add(k.toLowerCase()); return; }
+  if (cam === 'fly' && k === 'Shift') { flyKeys.add('shift'); return; }
   if (k === ' ') { e.preventDefault(); $('play').click(); }
   else if (k === 'ArrowLeft') { e.preventDefault(); seek(tick - (e.shiftKey ? STEP : 320)); }
   else if (k === 'ArrowRight') { e.preventDefault(); seek(tick + (e.shiftKey ? STEP : 320)); }
@@ -1035,7 +1136,7 @@ function update() {
     }
     // rótulo (e posição na tela para o clique, CS-35)
     pl.scr = pl.scr || {}; pl.scr.vis = false;
-    if (show && !hidePov) {
+    if (show && !hidePov && !(cam === 'third' && pl.i === pov)) {
       toV(s.x, s.y, s.z, v2).project(camera);
       pl.scr.fx = (v2.x * 0.5 + 0.5) * W; pl.scr.fy = (-v2.y * 0.5 + 0.5) * H;
       eyeOf(s, v1).y += 0.2; v1.project(camera);
@@ -1058,9 +1159,11 @@ function update() {
   if (cam === 'pov' && ps.present) {
     eyeOf(ps, camera.position);
     camera.lookAt(v1.copy(camera.position).add(dirOf(ps, v2)));
+  } else if (cam === 'third' && ps.present) {
+    placeThird(ps);
   } else if (cam === 'top' && ps.present && !fly) {
     const p = toV(ps.x, ps.y, ps.z, v1);
-    controls.target.copy(p); camera.position.set(p.x + 0.01, p.y + 22, p.z);
+    controls.target.copy(p); camera.position.set(p.x, p.y + 22, p.z + 0.01);
   }
   // arma na mão (só na visão do jogador, vivo)
   vmOn = !!VM && cam === 'pov' && ps.present && ps.alive;
@@ -1154,7 +1257,8 @@ function loop(now) {
     controls.target.lerpVectors(fly.fT, fly.tT, e); camera.position.lerpVectors(fly.fC, fly.tC, e);
     if (k >= 1) fly = null;
   }
-  if (cam === 'free') controls.update();
+  if (cam === 'free' || cam === 'map') controls.update();
+  if (cam === 'fly') stepFly(dt);
   update();
   if (cam === 'top') camera.lookAt(controls.target);   // de cima: sem OrbitControls, orienta à mão
   renderer.render(scene, camera);

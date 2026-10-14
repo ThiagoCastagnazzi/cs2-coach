@@ -109,6 +109,10 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
 - **Seguir e clicar (CS-35):** quando o jogador da câmera morre com a demo tocando, a câmera vai para **quem matou**
   1,5 s depois (ou para o próximo do time, ou fica: escolha em Configurações → "Quando o jogador morre"). Não troca
   no modo "Meus erros" nem ao voltar na linha do tempo. **Clique num boneco** (em qualquer câmera) para ver por ele.
+- **Câmeras (CS-36):** **Visão** (olho do jogador), **3ª pessoa** (atrás do ombro, seguindo a mira; não entra na parede),
+  **Órbita** (gira em volta do jogador), **Voo** (noclip: W A S D anda para onde olha, E/Q sobe/desce, Shift mais rápido,
+  arrastar olha, roda do mouse muda a velocidade), **Cima** (seguindo o jogador) e **Mapa** (o mapa inteiro de cima;
+  arrastar move, roda dá zoom). `C` alterna; `?cam=third|free|fly|top|map` abre direto.
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -580,10 +584,19 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   trocar de jogador ou voltar no tempo cancela. Sem matador vivo (ou com "próximo do time") vai para o 1º vivo do
   mesmo lado na ordem das teclas. Clique: cada jogador guarda a projeção do pé e da cabeça (`pl.scr`); vale o segmento
   mais perto do clique até 40 px (`PICK_PX`), e só se o ponteiro andou ≤ 5 px (arrastar a câmera não conta).
+- **Câmeras (CS-36):** `CAMS = pov, third, free, fly, top, map`. *3ª pessoa*: olho − 1,5·mira + 0,32 para a direita
+  + 0,18 para cima (unidades da cena = 100 u) e olha 6 à frente da mira; o raio olho→câmera vai contra o mapa e a câmera
+  para 18 u antes do que bater. O raio usa **three-mesh-bvh 0.8.3** (vendor, MIT): a BVH é feita na 1ª vez que a 3ª
+  pessoa abre (Mirage com textura: ~0,4 s no swiftshader) com `indirect: true`, que não reordena o índice (o mapa com
+  textura depende dos grupos de material). Na nuvem de pontos não há colisão. *Voo*: yaw/pitch próprios, começa onde o
+  jogador estava (se vier da Visão/3ª pessoa) ou onde a câmera estava; anda no tempo real (não no da demo), então
+  funciona pausado. *Mapa*: caixa das posições vivas (amostra a cada 8 frames), altura para caber no FOV, OrbitControls
+  com rotação desligada e o botão esquerdo/um dedo fazendo pan. *Cima* e *Mapa* ficam com o norte do CS (+Y) para cima.
+  WASD/E/Q/Shift só valem no Voo (E e Q voltam a ser "próximo erro" e "jogador anterior" fora dele).
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
   `setCam`, `slots`, `settings`, `setSetting`, `momentUrl`, `screenOf` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
-  (three r170), mapeados no importmap do `index.html`.
+  (three r170) e `bvh/three-mesh-bvh.module.js` (0.8.3, CS-36), mapeados no importmap do `index.html`.
 
 **Limitações**: o mapa com texturas é opcional (`--textures`) e usa só a textura de cor: camadas de blend
 (segunda textura pintada por vértice), normal map e detalhes não entram; alguns decals de sujeira com
