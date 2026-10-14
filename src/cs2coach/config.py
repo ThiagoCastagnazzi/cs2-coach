@@ -46,8 +46,9 @@ class AnalysisConfig:
     duel_gap_ticks: int = 64
     # Pares mais longe que isso não são testados (o maior ângulo jogável da Dust2, Long A, tem ~3000 u).
     duel_max_dist: float = 4500.0
-    # Campo de visão horizontal do CS2 (90°): "viu primeiro" = teve o outro dentro dele antes.
-    duel_fov_deg: float = 90.0
+    # Campo de visão horizontal do CS2 em 16:9 (fov 90 é medido em 4:3 → 106° na tela larga): "viu" = o outro dentro
+    # de metade disso (53°) da mira na horizontal, com linha de visão (CS-45).
+    duel_fov_deg: float = 106.0
     # Pós-round (round_end → próximo round): 7 s, o mp_round_restart_delay padrão. Exit frags acontecem aí; o freeze
     # seguinte não (ninguém se mexe).
     duel_post_round_ticks: int = 448

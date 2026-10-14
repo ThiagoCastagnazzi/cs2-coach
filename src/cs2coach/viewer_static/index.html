@@ -235,6 +235,18 @@ body.card-on .radar { display: none; }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
 .mcard h3 { margin: 6px 0 4px; font-size: 17px; letter-spacing: -0.01em; }
 .mcard p { margin: 0 0 12px; color: var(--ink-2); font-size: 13.5px; }
+.mcard p.mcduel { color: var(--ink); }
+/* barrinha do duelo (CS-45): só na câmera Duelo, com as marcas "ele te viu / você viu / seu tiro / tiro dele" */
+.dbar { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 24px 18px 24px; border-radius: 12px; z-index: 4; pointer-events: none; }
+.dbar[hidden] { display: none; }
+.dbar-track { position: relative; height: 4px; border-radius: 2px; background: var(--raise-3); }
+.dbar-head { position: absolute; top: -6px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
+.dbar-mk { position: absolute; top: -4px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0,0,0,.45); }
+.dbar-mk.me { background: var(--accent); } .dbar-mk.opp { background: var(--critical); } .dbar-mk.both { background: var(--warning); }
+.dbar-mk span { position: absolute; left: 50%; top: 15px; transform: translateX(-50%); white-space: nowrap; font-size: 11px; font-weight: 550; color: var(--ink-2); }
+.dbar-mk.up span { top: auto; bottom: 15px; }
+.dbar-mk.l span { left: -2px; transform: none; } .dbar-mk.r span { left: auto; right: -2px; transform: none; }   /* perto das pontas: o rótulo vai para dentro */
+@media (max-width: 760px) { .dbar { top: 54px; } body.dbar-on .radar, body.dbar-on .pip { top: 128px; } }
 .mcard .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .btn { height: 34px; padding: 0 13px; border: 0; border-radius: 10px; background: var(--raise-3); cursor: pointer; font-size: 13px; font-weight: 550; }
 .btn.primary { background: var(--ink); color: #0b0b0c; }
@@ -368,10 +380,13 @@ body.panel-on .killfeed { transform: translateX(-372px); }
       <div class="legend"><span>0</span><span id="spLim">preciso até 73</span><span id="spMax">250</span></div>
     </div>
 
+    <div class="dbar glass" id="dbar" aria-label="Linha do duelo" hidden><div class="dbar-track" id="dbarTrack"><div class="dbar-head" id="dbarHead"></div></div></div>
+
     <div class="mcard glass" id="mcard" role="dialog" aria-label="Momento do erro">
       <span class="sev" id="mcSev"></span>
       <h3 id="mcTitle"></h3>
       <p id="mcText"></p>
+      <p id="mcDuel" class="mcduel" hidden></p>
       <div id="mcSpark" style="margin:-4px 0 12px"></div>
       <div id="mcKeys" class="mckeys" hidden></div>
       <div class="acts">

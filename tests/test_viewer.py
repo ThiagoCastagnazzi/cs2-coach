@@ -336,9 +336,30 @@ def test_duelos_no_meta():
                           "b_first_shot_tick": [np.nan, np.nan], "distance": [812.0, 2400.0]})
     idx = {"p1": 0, "p2": 1, "p3": 2}
     ev = duel_events(duels, lambda k: idx.get(k, -1))
-    assert ev[0] == {"round": 3, "t0": 100, "t1": 180, "a": 0, "b": 1, "first": 1, "winner": 0, "a_shot": 120,
-                     "b_shot": None, "dist": 812}
+    base = {k: ev[0][k] for k in ("round", "t0", "t1", "a", "b", "first", "winner", "a_shot", "b_shot", "dist")}
+    assert base == {"round": 3, "t0": 100, "t1": 180, "a": 0, "b": 1, "first": 1, "winner": 0, "a_shot": 120,
+                    "b_shot": None, "dist": 812}
     assert (ev[1]["first"], ev[1]["winner"], ev[1]["a_shot"]) == (-1, -1, None)
+    assert ev[0]["a_saw"] is None and ev[0]["a_react"] is None          # tabela sem as colunas da CS-45
+
+
+def test_duelos_cs45_e_erro_no_duelo():
+    import numpy as np
+    from cs2coach.playback import duel_events, mistake_duel
+    duels = pd.DataFrame({"round": [1, 1], "start": [100, 110], "end": [200, 220], "a": ["p1", "p1"], "b": ["p2", "p3"],
+                          "first_seen_by": ["p2", "p1"], "winner": ["", ""], "a_first_shot_tick": [130.0, np.nan],
+                          "b_first_shot_tick": [np.nan, np.nan], "distance": [800.0, 900.0],
+                          "a_saw_tick": [108.0, 110.0], "b_saw_tick": [100.0, np.nan], "a_reaction_ms": [344.0, np.nan],
+                          "b_reaction_ms": [np.nan, np.nan], "a_exposed_ms": [469.0, np.nan], "b_exposed_ms": [np.nan, np.nan],
+                          "a_aim_yaw_deg": [12.5, 3.0], "a_aim_pitch_deg": [-2.0, 1.0], "b_aim_yaw_deg": [1.5, np.nan],
+                          "b_aim_pitch_deg": [0.4, np.nan]})
+    idx = {"p1": 0, "p2": 1, "p3": 2}
+    ev = duel_events(duels, lambda k: idx.get(k, -1))
+    assert (ev[0]["a_saw"], ev[0]["b_saw"], ev[0]["a_react"], ev[0]["a_exp"]) == (108, 100, 344, 469)
+    assert (ev[0]["a_yaw"], ev[0]["a_pitch"], ev[1]["b_saw"]) == (12.5, -2.0, None)
+    # tiro de p1 no tick 150 cai nos dois duelos: vale o contra o adversário do erro, senão o mais recente
+    assert mistake_duel(ev, 0, 150, opp=1) == 0 and mistake_duel(ev, 0, 150, opp=-1) == 1
+    assert mistake_duel(ev, 0, 50, opp=1) is None and mistake_duel(ev, 2, 150, opp=0) == 1
 
 
 def test_prepare_sem_mapa_nao_tem_duelos():
