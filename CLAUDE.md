@@ -112,14 +112,28 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   cada disparo e recarga quando ele aperta R. Na 1ª vez extrai os braços de cada time (~10 s) e as armas que aparecem
   na demo (~1 s cada) para `maps\models\viewmodels\`. `--no-viewmodel` desliga. A posição é a do
   `viewmodel_presetpos` do CS2: **Couch (2)** por padrão (o mais usado), Desktop (1) ou Classic (3) em Configurações → "Arma na mão".
-- **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
+- **Tela (CS-59, layout "Transmissão", como o HUD de espectador do CS2):** o jogo ocupa a tela inteira e tudo fica por
+  cima, sem nada repetido:
+  - em cima à esquerda: o mapa (com o botão de pasta para trocar de demo) e o radar embaixo;
+  - em cima no meio: o placar TR × CT nas cores dos times, um tracinho por jogador (apagado = morto), relógio e
+    "Round N de M"; ★ marca o seu lado;
+  - em cima à direita: o cartão **Coach** com o erro ou duelo de **agora** (ou o **próximo**), "Rever", "Próximo", a
+    linha do seguinte e os botões "Meus erros N" / "Meus duelos N" que abrem a lista (a lista abre no lugar do cartão
+    e fecha no × ou Esc); o killfeed fica embaixo do cartão;
+  - embaixo: TR à esquerda e CT à direita (a vida é o fundo da linha), e no meio um painel só com o jogador da câmera
+    (vida, nome, arma, K/D, velocidade × limite e teclas);
+  - a faixa de baixo tem uma linha: ⏮ ← ▶ → ⏭, a linha do tempo, o tempo, o botão **"1× · Visão"** (abre velocidade,
+    câmeras, raio-X e granadas) e a engrenagem. Os botões de round saíram: o round aparece no placar e no tooltip da
+    linha do tempo, e ⏮ ⏭ / `[` `]` trocam de round.
+  - No celular: o seletor de jogador fica no topo, do cartão Coach só o botão "Erros", e a linha do tempo ganha uma linha própria.
+- **Teclas:** o teclado no painel de baixo mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
   Demos que não gravam os botões (FACEIT) mostram as teclas **estimadas** pelo movimento, com o selo "estimado" (CS-27);
   se nem isso der, o teclado vira o aviso "Esta demo não grava as teclas".
-- **Jogadores (CS-33):** a lista no canto superior esquerdo mostra os 10 (TR e CT do round atual) com tecla, nome, arma,
+- **Jogadores (CS-33):** as listas embaixo (TR à esquerda, CT à direita, CS-59) mostram os 10 do round atual com tecla, nome, arma,
   abates/mortes e vida. Clique numa linha ou use **1–5** (TR) / **6–0** (CT) para ver por aquele jogador;
   **Q/R** = anterior/próximo vivo; **L** mostra/esconde a lista (no celular ela começa escondida; o seletor do topo
   continua). `Tab` não foi usado de propósito: é a tecla de navegar pelos botões com o teclado.
-- **Configurações (CS-34):** a engrenagem no topo liga/desliga lista de jogadores, nomes, traçantes, teclas, medidor
+- **Configurações (CS-34):** a engrenagem (no canto de baixo à direita, CS-59) liga/desliga lista de jogadores, nomes, traçantes, teclas, medidor
   e mira, e ajusta o campo de visão (90° = o do CS2). Fica salvo no navegador. Ali também ficam **"Copiar link deste
   momento"** (tick + jogador + câmera; abre neste PC com a mesma demo no visualizador) e a lista de atalhos (`?`).
 - **Seguir e clicar (CS-35):** quando o jogador da câmera morre com a demo tocando, a câmera vai para **quem matou**
@@ -133,17 +147,16 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   dois no mesmo quadro. No cartão do erro, **"Ver de fora"** abre ela e **"Visão do inimigo"** (ou `V`) abre uma janela
   no canto com o que o adversário via naquele momento (Esc fecha). Adversário = quem você acertou ou, se errou, o
   inimigo vivo mais perto da sua mira (até 45°).
-- **Radar (CS-38):** minimapa no canto inferior esquerdo (tecla `M` ou Configurações): pontos por time com o traço da
+- **Radar (CS-38):** minimapa em cima à esquerda, embaixo do nome do mapa (tecla `M` ou Configurações): pontos por time com o traço da
   mira, X nos mortos, smokes e fogo, o jogador da câmera com anel branco; contorno mais claro = andar de cima. Clique
   num ponto para ver por aquele jogador; clique no fundo leva a câmera "Órbita" para aquele lugar.
 - **Linha do tempo e rounds (CS-39):** na linha do tempo, seus abates (traço branco), suas mortes (vermelho) e a
   bomba (losango: laranja = plantada, azul = desarmada, vermelho = explodiu); passando o mouse aparece o round, o
-  relógio e o que aconteceu. Cada botão de round mostra quantos abates você fez (`2K`) e fica com o número vermelho se
-  você morreu.
-- **Abrir outra demo (CS-40):** o botão **Demos** no topo (no celular: Configurações → "Abrir outra demo…") lista os
+  relógio e o que aconteceu. (Os botões de round com `2K`/morreu saíram no layout da CS-59.)
+- **Abrir outra demo (CS-40):** o botão de pasta ao lado do nome do mapa (no celular: Configurações → "Abrir outra demo…") lista os
   `.dem` da pasta `demos\` e abre a escolhida sem fechar o `ver.bat` (mapa, agentes e arma são preparados de novo; se
-  o mapa daquela demo ainda não foi extraído, extrai na hora). No celular, velocidade, câmeras, raio-X e granadas
-  ficam no botão **⋯** da barra de baixo, que fica com uma linha só.
+  o mapa daquela demo ainda não foi extraído, extrai na hora). Velocidade, câmeras, raio-X e granadas ficam no botão
+  **"1× · Visão"** da faixa de baixo (CS-59; antes, só no celular, no botão ⋯).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -157,8 +170,8 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   "Erros de <nome>"/"Duelos de <nome>" nos outros), as contagens, as marcas da linha do tempo (abates, mortes, erros,
   duelos) e o "próximo erro" seguem o jogador da câmera; trocar (lista, seletor, 1–0, Q/R, clique no boneco) refaz
   tudo. Por isso o `meta.mistakes` traz os primeiros tiros de **todos** os jogadores (com fantasma e duelo; Dust2:
-  744 tiros, meta.json 1,2 MB) e o `meta.duel_summary.players` todos. Os botões de round (K, morreu) continuam do ★.
-- **Meus duelos (CS-51):** botão ao lado de "Meus erros" (no celular, o seletor Erros | Duelos dentro do painel).
+  744 tiros, meta.json 1,2 MB) e o `meta.duel_summary.players` todos.
+- **Meus duelos (CS-51):** botão ao lado de "Meus erros", no cartão Coach (no celular, o seletor Erros | Duelos dentro do painel).
   Resumo (duelos, % vencidos, % em que viu primeiro, % vencidos vendo primeiro × a partida) e a lista (round,
   adversário, quem viu primeiro, distância, venceu/perdeu). Clicar volta 1 s antes de os dois se verem, na **Visão**
   do jogador — ou na câmera em que você já estiver (CS-55): rever um erro ou duelo nunca troca a câmera; ela só muda pelos
@@ -638,8 +651,8 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 - Modo erros: `playMistake` volta 160 ticks e toca na velocidade escolhida; pausa no tick do
   tiro e mostra o cartão. **A velocidade só muda pelos botões 0,25×…4× (CS-57)**: rever erro/duelo e fechar o
   cartão não mexem nela (antes forçavam 0,5×/1× e caíam para 0,25× nos últimos 40 ticks), igual à câmera (CS-55). Teclado (E, ←/→) troca sem animação; mouse anima a câmera (450 ms).
-- **Teclas (CS-24):** overlay de teclado (W A S D, Shift, Ctrl, Espaço, M1, M2, R, E) do jogador da câmera, no canto
-  inferior direito (no celular, à esquerda acima do medidor, e some com o cartão aberto). Acende sem transição
+- **Teclas (CS-24):** overlay de teclado (W A S D, Shift, Ctrl, Espaço, M1, M2, R, E) do jogador da câmera, no painel
+  do jogador embaixo no meio (CS-59; no celular, ao lado do medidor, e some com o cartão aberto). Acende sem transição
   (é dado do tick). O cartão do erro ganha faixas tick a tick das teclas alinhadas ao mini-gráfico de velocidade
   (A/D em azul = counter-strafe visível) e a frase "No clique você ainda segurava D".
 - **Teclas estimadas (CS-27, `keys_estimate.py`):** sem `buttons`, `parsing._ticks_keys` monta as teclas pelo
@@ -703,7 +716,23 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
 - **Lista de jogadores (CS-33):** `paintRoster` roda a cada frame mas só mexe no DOM da linha cuja assinatura
   (lado, vivo, HP, arma, K/D, câmera) mudou; as teclas são refeitas quando muda quem está em cada lado (troca no
   intervalo). `slots[k]` = jogador da tecla k+1. K/D conta `meta.kills` até o tick (suicídio não conta abate).
-  Com o cartão do erro aberto em tela baixa (≤ 940 px) a lista some para não cobrir o cartão.
+  Com o cartão do erro aberto em tela baixa (≤ 940 px) a lista TR some para não cobrir o cartão.
+- **Layout "Transmissão" (CS-59):** `#stage` ocupa a janela inteira (o renderer também) e a `.bar` é uma faixa
+  absoluta por cima, com degradê; `--dock` = altura dela, medida por um `ResizeObserver`, e tudo o que fica embaixo
+  (listas, painel do jogador, cartões, configurações, lista de erros) se posiciona com `calc(var(--dock) + 8px)`.
+  - Placar: `roundSide` do round atual decide qual lado é "nós" (`score`), e `paintPips` desenha um tracinho por
+    jogador presente em cada lado (vivo/morto), refeito só quando muda.
+  - Listas TR/CT: dois `aside.roster` (`#rgT`, `#rgCT`); o lado CT é espelhado com `order` no CSS e a barra de vida
+    (`.hpbar`) virou o fundo da linha (`scaleX` com origem à direita no CT).
+  - Painel do jogador (`.obs`): `#hud` (vida, nome, arma, `#hudKD` vindo do `paintRoster`), `#speedo` e `#keys` juntos;
+    some quando não há nada a mostrar (câmera de fora sem teclas).
+  - Cartão Coach: `buildCoachList` (no `refreshPlayer`) junta erros (sem os bons) e duelos do jogador da câmera por
+    início; `paintCoach` (no laço) escolhe o item cuja janela contém o tick — vários ao mesmo tempo: o que começou por
+    último, para "Próximo" avançar — senão o próximo, e só mexe no DOM quando muda (`pov|índice|agora|tamanho`).
+  - Botão "1× · Visão" (`#moreBtn`): `paintMoreLbl` no `setRate`/`setCam`; o menu `#more` usa o mesmo `body.more-on` do
+    antigo botão ⋯ do celular. `#rounds` continua no DOM, escondido (os botões são criados para o resto do código).
+  - Celular (≤ 760 px): `#povSel` aparece no topo, o cartão Coach mostra só `.cfoot`, a linha do tempo vai para uma
+    linha própria (`order: -1`).
 - **Configurações (CS-34):** `settings` em `localStorage` (`cs2coach.settings.v1`, com `try/catch`: sem storage vale só
   na sessão); `applySetting` liga cada opção (classes `labels-off`, `keys-off`, `speedo-off`, `xhair-off` no `body`,
   `tracers.visible`, FOV). O FOV é o horizontal em 4:3 como no CS2 e vira vertical para o three

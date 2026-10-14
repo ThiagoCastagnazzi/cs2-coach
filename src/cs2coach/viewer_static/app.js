@@ -53,7 +53,7 @@ function keysAt(p, t) {
 function paintKeys(p, t) {
   if (!HAS_KEYS) return;
   const v = keysAt(p, t);
-  if (p !== lastKeysPov) { $('keysCap').textContent = `TECLAS · ${meta.players[p].name}`; lastKeysPov = p; }
+  if (p !== lastKeysPov) { $('keys').setAttribute('aria-label', `Teclas de ${meta.players[p].name}`); lastKeysPov = p; }
   if (v === lastKeys) return;
   lastKeys = v;
   for (const [el, b] of keyEls) el.classList.toggle('on', (v & b) !== 0);
@@ -604,10 +604,19 @@ function paintRoster(force = false) {
     r.wp.textContent = w;
     r.hp.textContent = alive ? String(s.hp) : 'morto';
     r.kd.textContent = `${kills[r.i]}/${deaths[r.i]}`; r.kd.title = `${kills[r.i]} abates, ${deaths[r.i]} mortes`;
+    if (r.i === pov) $('hudKD').textContent = r.kd.textContent;
     r.bar.style.transform = `scaleX(${Math.max(0, Math.min(1, s.hp / 100))})`;
     r.b.setAttribute('aria-label', `${meta.players[r.i].name}, ${alive ? s.hp + ' de vida' : 'morto'}${w ? ', ' + w : ''}`);
   }
   $('rcT').textContent = `${aT} vivos`; $('rcCT').textContent = `${aCT} vivos`;
+  paintPips('pipsT', T.length, aT); paintPips('pipsCT', CT.length, aCT);
+}
+// placar (CS-59): um tracinho por jogador do lado, apagado = morto
+const pipKeys = {};
+function paintPips(id, n, alive) {
+  const k = `${n}/${alive}`; if (pipKeys[id] === k) return; pipKeys[id] = k;
+  $(id).replaceChildren(...Array.from({ length: n }, (_, j) => mk('i', j < alive ? null : 'dead')));
+  $(id).parentElement.title = `${id === 'pipsT' ? 'TR' : 'CT'}: ${alive} de ${n} vivos`;
 }
 /** Q/R: anterior/próximo jogador vivo na ordem das teclas. */
 function cyclePov(dir) {
@@ -882,11 +891,16 @@ $('fwd5').addEventListener('click', () => seek(tick + 320));
 function roundIndex(t) { let k = 0; rounds.forEach((r, i) => { if (t >= r.start - 1) k = i; }); return k; }
 $('prevRound').addEventListener('click', () => { clearMistake(); const k = roundIndex(tick); seek(rounds[Math.max(0, tick - rounds[k].start > 64 * 3 ? k : k - 1)].start); });
 $('nextRound').addEventListener('click', () => { clearMistake(); const k = roundIndex(tick); seek(rounds[Math.min(rounds.length - 1, k + 1)].start); });
-function setRate(r) { rate = r; document.querySelectorAll('#rates button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === r)); }
+function setRate(r) { rate = r; document.querySelectorAll('#rates button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === r)); paintMoreLbl(); }
+// o botão do menu de velocidade/câmera mostra as duas escolhas atuais (CS-59)
+function paintMoreLbl() {
+  const r = document.querySelector('#rates button[aria-pressed="true"]'), c = document.querySelector('#cams button[aria-pressed="true"]');
+  $('moreLbl').textContent = `${r ? r.textContent : rate + '×'} · ${c ? c.textContent : ''}`;
+}
 document.querySelectorAll('#rates button').forEach(b => b.addEventListener('click', () => setRate(+b.dataset.rate)));
 function setCam(c, animate = true) {
   const prev = cam;
-  cam = c; document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === c));
+  cam = c; document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === c)); paintMoreLbl();
   document.body.classList.toggle('pov', c === 'pov');
   document.body.classList.toggle('tp', c === 'third' || c === 'duel');   // HUD e medidor também fora do olho
   controls.enabled = c === 'free' || c === 'map';
@@ -1159,6 +1173,55 @@ function playDuel(d) {
   seek(d.t0 - 64); setPlaying(true);
   if (panelOpen('duels')) renderDuels();
 }
+// ---- cartão Coach (CS-59): o erro ou duelo de agora (ou o próximo) do jogador da câmera, com Rever e Próximo.
+// "Agora" = a mesma janela da lista (CS-56). Só mexe no DOM quando o item muda.
+const coachEl = $('coach');
+let coachList = [], coachKey = null, coachMain = null, coachAfter = null;
+function buildCoachList() {
+  coachList = [
+    ...mine.filter(m => m.sev !== 'good').map(m => ({ m, t0: m.t - PRE, t1: m.t + 32, round: m.round })),
+    ...myDuels.map(d => ({ d, t0: d.t0 - 64, t1: d.t1, round: d.round })),
+  ].sort((a, b) => a.t0 - b.t0);
+  coachKey = null;
+}
+const capFirst = s => s.charAt(0).toUpperCase() + s.slice(1);
+const coachLine = it => `R${it.round} · ${it.m ? it.m.label : `vs ${pname(duelOpp(it.d))}`}`;
+const playItem = it => { if (it) (it.m ? playMistake(it.m) : playDuel(it.d)); };
+function paintCoach() {
+  let cur = -1, k = 0;
+  for (; k < coachList.length; k++) {
+    const it = coachList[k];
+    if (it.t0 > tick) break;                              // em ordem de início: daqui para frente é futuro
+    if (tick <= it.t1) cur = k;                           // vários ao mesmo tempo: vale o que começou por último
+  }
+  const mi = cur >= 0 ? cur : k, main = coachList[mi] || null, after = coachList[mi + 1] || null;
+  const key = `${pov}|${mi}|${cur >= 0}|${coachList.length}`;
+  if (key === coachKey) return;
+  coachKey = key; coachMain = main; coachAfter = after;
+  coachEl.classList.toggle('empty', !main);
+  if (!main) return;
+  const now = cur >= 0, tag = $('coTag');
+  tag.className = 'tag ' + (now ? 'now' : 'next'); tag.textContent = now ? 'agora' : 'próximo';
+  if (main.m) {
+    const m = main.m;
+    $('coMeta').textContent = `R${m.round} · erro`;
+    $('coRes').textContent = m.hit ? `acertou ${m.dmg}` : 'errou'; $('coRes').className = 'cres ' + (m.hit ? 'win' : 'loss');
+    $('coTitle').textContent = m.label;
+    $('coSub').textContent = `${m.weapon} · ${m.speed}/${m.acc} u/s${m.died ? ' · morreu' : ''}`;
+  } else {
+    const d = main.d, res = duelResult(d);
+    $('coMeta').textContent = `R${d.round} · duelo`;
+    $('coRes').textContent = DUEL_TXT[res]; $('coRes').className = 'cres ' + res;
+    $('coTitle').textContent = `vs ${pname(duelOpp(d))}`;
+    $('coSub').textContent = `${capFirst(duelSeen(d))} · ${d.dist} u`;
+  }
+  $('coNextLine').hidden = !after; $('coNext').disabled = !after;
+  if (after) { $('coNextLine').querySelector('.tag').textContent = now ? 'próximo' : 'depois'; $('coNextTxt').textContent = coachLine(after); }
+}
+$('coPlay').addEventListener('click', () => playItem(coachMain));
+$('coNext').addEventListener('click', () => playItem(coachAfter));
+$('panelClose').addEventListener('click', () => togglePanel(false));
+
 // ---- fantasma do tiro certo (CS-46): você parando com counter-strafe, simulado no Python (ghost.py)
 const GHOST_HEX = '#a9d4ff';
 let ghostOn = true, ghostObj = null;
@@ -1280,7 +1343,7 @@ function refreshPlayer() {
   $('duelCount').textContent = myDuels.length;
   errBtn.querySelector('.long').textContent = isMe(pov) ? 'Meus erros' : `Erros de ${shortName(pov)}`;
   duelBtn.querySelector('.long').textContent = isMe(pov) ? 'Meus duelos' : `Duelos de ${shortName(pov)}`;
-  buildMarks();
+  buildMarks(); buildCoachList();
   if (panel.classList.contains('on')) { (panelMode === 'duels' ? renderDuels : renderList)(); list.scrollTop = 0; }
 }
 function hideCard() { $('mcard').classList.remove('on'); document.body.classList.remove('card-on'); }
@@ -1698,6 +1761,7 @@ function update() {
   if (vmOn) updateViewmodel(ps, dtAnim);
   paintDuelBar();
   paintListTime();
+  paintCoach();
   paintGhost(dtAnim);
   // HUD
   if (ps.present) paintKeys(pov, tick);
@@ -1734,9 +1798,11 @@ function update() {
   // placar e relógio
   const rd = roundAt(tick);
   const [us, them] = score(tick);
-  $('scUs').textContent = us; $('scThem').textContent = them;
+  const side = rd ? roundSide[rounds.indexOf(rd)] : 0;   // lado do ★ neste round (2 = TR, 3 = CT)
+  $('scT').textContent = side === 2 ? us : them; $('scCT').textContent = side === 2 ? them : us;
+  $('scTBox').classList.toggle('me', side === 2); $('scCTBox').classList.toggle('me', side === 3);
   if (rd) {
-    $('roundLbl').textContent = `Round ${rd.n} · ${aliveT}T ${aliveCT}CT`;
+    $('roundLbl').textContent = `Round ${rd.n} de ${rounds.length}`;
     const el = (tick - rd.start) / 64;
     $('clock').textContent = el < 0 ? fmtClock(-el) : fmtClock(Math.max(0, 115 - el));
     roundBtns.forEach((b, k) => { const cur = rounds[k] === rd; if ((b.getAttribute('aria-current') === 'true') !== cur) b.setAttribute('aria-current', cur); });
@@ -1771,6 +1837,8 @@ function resize() {
   vmCam.aspect = w / h; vmCam.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(stage); resize();
+const barEl = $('bar');
+new ResizeObserver(() => document.body.style.setProperty('--dock', barEl.offsetHeight + 'px')).observe(barEl);
 const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 function loop(now) {
   requestAnimationFrame(loop);
@@ -1799,7 +1867,7 @@ function loop(now) {
 }
 
 // gancho para testes automáticos e para depurar no console
-window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine,
+window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, get mistakes() { return mine; },
   grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
