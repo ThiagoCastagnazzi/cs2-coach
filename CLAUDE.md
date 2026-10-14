@@ -157,6 +157,12 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   adversário, quem viu primeiro, distância, venceu/perdeu). Clicar volta 1 s antes de os dois se verem, na câmera
   Duelo com esse adversário. Na linha do tempo, uma faixa por duelo (verde = venceu, vermelho = perdeu, cinza = sem
   abate). Os duelos são calculados ao abrir (~15 s a mais) quando o mapa do CS2 existe; sem o mapa, o botão some.
+- **Duelo no cartão e na câmera Duelo (CS-45):** quando o erro cai num duelo (`mistakes[].duel` = índice em
+  `meta.duels`), o cartão ganha a frase "Ele te viu N ms antes… Você reagiu em X ms e ficou exposto Y ms… Sua mira
+  estava a Z° da cabeça dele (lateral, altura)". Na câmera Duelo (duelo clicado ou erro em duelo), uma barrinha no topo
+  com as marcas "ele te viu / você viu / os dois se viram / seu tiro / tiro dele" e o tick atual.
+- Pular na linha do tempo cancela a troca automática de câmera agendada (CS-35), e ela não acontece durante a revisão
+  de um duelo: antes, a troca de uma morte anterior disparava depois do pulo e mudava quem é "você".
 - O medidor de velocidade embaixo mostra a velocidade atual × o limite de precisão da arma na mão.
 
 ### O relatório 3D
@@ -316,7 +322,10 @@ accurate_speed, speed_ratio, category, stop_ticks, wait_ticks, hit, headshot_hit
 
 **Duelos** (`analysis.build_match_duels`, só com o `.cs2map`): um por linha, `round, start, end, a, b, first_seen_by,
 winner, a_first_shot_tick, b_first_shot_tick, distance, a_angle, b_angle` (`a < b`; `first_seen_by`/`winner` = chave do
-jogador ou ""; ângulos = graus entre a mira e o outro no início). O relatório leva o resumo em `report["duels"]`
+jogador ou ""; ângulos = graus entre a mira e o outro no início) e, da CS-45, `a_saw_tick, b_saw_tick` (quando cada um
+viu o outro), `a_reaction_ms, b_reaction_ms` (viu → 1º tiro), `a_exposed_ms, b_exposed_ms` (o outro viu → 1º tiro;
+negativo = atirou antes de ser visto), `a_aim_yaw_deg, a_aim_pitch_deg, b_aim_yaw_deg, b_aim_pitch_deg` (mira até a
+cabeça do outro no tick em que viu; pitch positivo = mira abaixo). NaN quando não houver. O relatório leva o resumo em `report["duels"]`
 (partida) e `players[i]["duels"]` (`duels, won, lost, win_pct, seen_first_pct, win_pct_seen_first`); `None` sem o mapa.
 
 ### Fatos sobre demos de CS2 (verificados com o demoparser2 0.42)
@@ -761,8 +770,15 @@ uma vez. Sem biblioteca nova (Python 3.14 não tem embree/trimesh rápido): nump
   curto não separam). O início é refinado de 2 em 2 ticks. Fim = morte de um dos dois (até 1 s depois da última visão),
   senão a última visão, limitado a `duel_post_round_ticks` (7 s) depois do `round_end` (exit frags contam; o freeze
   seguinte não).
-- **`winner`** = quem matou o outro; morte por outro jogador/granada = sem vencedor. **`first_seen_by`** = quem tinha
-  o outro dentro do FOV (`duel_fov_deg` = 90°) no início (os dois: a mira mais perto; nenhum: o primeiro a virar).
+- **`winner`** = quem matou o outro; morte por outro jogador/granada = sem vencedor.
+- **Quem viu, reação, exposição e mira (CS-45):** `*_saw_tick` = primeiro tick (de 24 ticks antes do início até 5 s
+  depois) com o outro a até `duel_fov_deg`/2 da mira na horizontal (106° = o FOV 90 do CS2 medido em 4:3, na tela 16:9)
+  **e** linha de visão do olho até a cabeça ou o peito, sem smoke; os candidatos são testados em lotes (13 s para os
+  313 duelos). **`first_seen_by`** = o menor `*_saw_tick`; empate = a mira mais perto da cabeça do outro; nenhum = quem
+  tinha o outro no FOV no início. Dust2: **89% dos duelos são empate** (a linha de visão é mútua; a vantagem de quem dá
+  o peek vem do atraso de rede, que não está na demo), então o que separa os dois é para onde cada um mirava. Reação
+  mediana **328 ms** (p25–p75 234–438), exposição mediana 320 ms, mira mediana a 2,6° de lado e 0,6° de altura; quem
+  vê primeiro vence 68% dos decididos (era 71% com o critério antigo, só pelo ângulo no início).
 - **Conferido na Dust2 (24 rounds):** 313 duelos em ~15 s (13 por round; 52% terminam em abate). **93,1% dos 174
   abates com arma de fogo caem num duelo vencido pelo matador**; os 12 de fora: 9 através de smoke, 2 sem linha de
   visão (wallbang/porta fechada no mapa exportado) e 1 "worldent". **Quem vê primeiro vence 71% dos duelos decididos.**

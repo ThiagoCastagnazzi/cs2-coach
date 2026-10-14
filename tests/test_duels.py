@@ -85,3 +85,27 @@ def test_estatisticas():
     assert (s["duels"], s["won"], s["lost"], s["win_pct"]) == (4, 1, 2, 33.3)
     assert s["seen_first_pct"] == 50.0 and s["win_pct_seen_first"] == 50.0
     assert duel_stats(d) == {"duels": 4, "decided": 3, "win_pct_seen_first": 66.7}
+
+
+def test_quem_viu_reacao_exposicao_e_mira():
+    """CS-45: os dois numa reta; B começa de costas (olhando para +X, longe de A) e vira no tick 160."""
+    tk = _ticks(100, 400, lambda t: 300.0 if t >= 121 else 0.0)
+    tk.loc[(tk["player"] == B) & (tk["tick"] < 160), "yaw"] = 0.0          # de costas para A
+    shots = pd.DataFrame({"tick": [176, 200], "player": [A, B]})
+    r = build_duels(tk, shots, DEATHS0, ROUNDS, PAREDE).iloc[0]
+    assert r["a_saw_tick"] == 121 and r["b_saw_tick"] == 160               # A já olhava; B só ao virar
+    assert r["first_seen_by"] == A
+    assert r["a_reaction_ms"] == pytest.approx((176 - 121) * 15.625, abs=1)
+    assert r["b_reaction_ms"] == pytest.approx((200 - 160) * 15.625, abs=1)
+    assert r["b_exposed_ms"] == pytest.approx((200 - 121) * 15.625, abs=1)   # A via B desde o 121
+    assert r["a_exposed_ms"] == pytest.approx((176 - 160) * 15.625, abs=1)
+    # mira de A (yaw 0, pitch 0) até a cabeça de B (1000 u à frente, 300 u ao lado, mesma altura)
+    assert r["a_aim_yaw_deg"] == pytest.approx(np.degrees(np.arctan2(300, 1000)), abs=0.2)
+    assert r["a_aim_pitch_deg"] == pytest.approx(0, abs=0.2)
+
+
+def test_nunca_viu():
+    """B de costas o duelo inteiro: sem b_saw_tick nem tempos de B."""
+    tk = _ticks(100, 400, lambda t: 300.0 if t >= 121 else 0.0, yaw_b=0.0)
+    r = build_duels(tk, pd.DataFrame({"tick": [176], "player": [A]}), DEATHS0, ROUNDS, PAREDE).iloc[0]
+    assert np.isnan(r["b_saw_tick"]) and np.isnan(r["b_reaction_ms"]) and r["first_seen_by"] == A

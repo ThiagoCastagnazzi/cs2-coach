@@ -849,7 +849,9 @@ tl.addEventListener('pointerdown', e => {
 });
 
 // ------------------------------------------------------------------ controles
-function seek(t) { tick = Math.max(T0, Math.min(T1, t)); if (activeMistake && tick < activeMistake.t) mistakeReached = false; }
+// pular na linha do tempo cancela a troca automática de câmera que estava agendada (CS-35): senão, ao pular para
+// frente, a troca de uma morte anterior disparava no lugar novo
+function seek(t) { tick = Math.max(T0, Math.min(T1, t)); followPending = null; if (activeMistake && tick < activeMistake.t) mistakeReached = false; }
 function setPlaying(v) { playing = v; $('playIcon').setAttribute('href', v ? '#i-pause' : '#i-play'); $('play').setAttribute('aria-label', v ? 'Pausar' : 'Reproduzir'); }
 $('play').addEventListener('click', () => { if (tick >= T1) seek(T0); hideCard(); setPlaying(!playing); });
 $('back5').addEventListener('click', () => seek(tick - 320));
@@ -1037,7 +1039,7 @@ function renderList() {
 
 const PRE = 160;                    // começa 2,5 s antes do tiro
 function playMistake(m, { via = 'pointer' } = {}) {
-  activeMistake = m; mistakeReached = false; hideCard();
+  activeMistake = m; activeDuel = null; mistakeReached = false; hideCard();
   if (innerWidth < 760) togglePanel(false);            // no celular o painel cobriria o replay
   setPov(m.p);
   setCam('pov', false);
@@ -1091,6 +1093,70 @@ function playDuel(d) {
   seek(d.t0 - 64); setRate(1); setPlaying(true);
   if (panelOpen('duels')) renderDuels();
 }
+// ---- quem viu primeiro, reação, exposição e mira (CS-45): frase no cartão do erro e barrinha na câmera Duelo
+const duelOf = m => (m && m.duel != null && meta.duels ? meta.duels[m.duel] : null);
+const msOf = ticks => Math.round(ticks * 1000 / 64);
+function duelSentence(d, me) {
+  const s = d.a === me ? 'a' : 'b', o = s === 'a' ? 'b' : 'a', opp = pname(d[o]);
+  const mine = d[s + '_saw'], his = d[o + '_saw'], out = [];
+  if (mine != null && his != null) {
+    const dt = msOf(mine - his);
+    out.push(dt > 0 ? `${opp} te viu ${dt} ms antes de você vê-lo.` : dt < 0 ? `Você viu ${opp} ${-dt} ms antes de ele te ver.`
+      : `Vocês apareceram um para o outro no mesmo instante.`);
+  } else if (his != null) out.push(`${opp} te viu, e você não chegou a olhar para ele.`);
+  else if (mine != null) out.push(`Você viu ${opp} antes de ele olhar para você.`);
+  const react = d[s + '_react'], exp = d[s + '_exp'];
+  if (react != null) {
+    let t = react >= 0 ? `Você reagiu em ${react} ms` : `Você atirou ${-react} ms antes de ele aparecer na sua tela`;
+    t += exp != null && exp > 0 ? ` e ficou exposto ${exp} ms antes de atirar.` : '.';
+    out.push(t);
+  }
+  const yaw = d[s + '_yaw'], pitch = d[s + '_pitch'];
+  if (yaw != null && pitch != null) {
+    const tot = Math.round(Math.hypot(yaw, pitch));
+    let t = `Sua mira estava a ${tot}° da cabeça dele (${Math.round(yaw)}° de lado, ${Math.round(Math.abs(pitch))}° ${pitch > 0 ? 'abaixo' : 'acima'}).`;
+    const oy = d[o + '_yaw'], op = d[o + '_pitch'];
+    if (mine != null && mine === his && oy != null && op != null) t += ` A dele estava a ${Math.round(Math.hypot(oy, op))}° de você.`;
+    out.push(t);
+  }
+  return out.join(' ');
+}
+function duelContext() {
+  if (activeDuel) return [activeDuel, pov === activeDuel.a || pov === activeDuel.b ? pov : focusIdx];
+  const d = duelOf(activeMistake);
+  return d ? [d, activeMistake.p] : null;
+}
+let dbarKey = '', dbarLo = 0, dbarHi = 1;
+function paintDuelBar() {
+  const ctx = cam === 'duel' ? duelContext() : null;
+  $('dbar').hidden = !ctx; document.body.classList.toggle('dbar-on', !!ctx);
+  if (!ctx) { dbarKey = ''; return; }
+  const [d, me] = ctx, s = d.a === me ? 'a' : 'b', o = s === 'a' ? 'b' : 'a';
+  const key = `${d.t0}|${d.a}|${d.b}|${me}`;
+  if (key !== dbarKey) {
+    dbarKey = key;
+    let ev = [];
+    if (d[s + '_saw'] != null && d[s + '_saw'] === d[o + '_saw']) ev.push({ t: d[s + '_saw'], c: 'both', x: 'os dois se viram' });
+    else {
+      if (d[o + '_saw'] != null) ev.push({ t: d[o + '_saw'], c: 'opp', x: 'ele te viu' });
+      if (d[s + '_saw'] != null) ev.push({ t: d[s + '_saw'], c: 'me', x: 'você viu' });
+    }
+    if (d[s + '_shot'] != null) ev.push({ t: d[s + '_shot'], c: 'me', x: 'seu tiro' });
+    if (d[o + '_shot'] != null) ev.push({ t: d[o + '_shot'], c: 'opp', x: 'tiro dele' });
+    ev.sort((p, q) => p.t - q.t);
+    const ts = ev.map(e => e.t).concat([d.t0]);
+    dbarLo = Math.min(...ts) - 24; dbarHi = Math.max(Math.max(...ts) + 24, dbarLo + 96);
+    const track = $('dbarTrack');
+    track.querySelectorAll('.dbar-mk').forEach(e => e.remove());
+    ev.forEach((e, i) => {
+      const x = (e.t - dbarLo) / (dbarHi - dbarLo);
+      const k = mk('div', `dbar-mk ${e.c}${i % 2 ? ' up' : ''}${x < 0.18 ? ' l' : x > 0.82 ? ' r' : ''}`);
+      k.style.left = `${x * 100}%`;
+      k.append(mk('span', null, e.x)); track.append(k);
+    });
+  }
+  $('dbarHead').style.left = `${Math.max(0, Math.min(1, (tick - dbarLo) / (dbarHi - dbarLo))) * 100}%`;
+}
 myDuels.forEach(d => {
   const res = duelResult(d), bar = mk('div', 'dl ' + res);
   bar.style.left = pct(d.t0) + '%'; bar.style.width = Math.max(0, pct(d.t1) - pct(d.t0)) + '%';
@@ -1114,6 +1180,8 @@ function showCard(m) {
   }
   if (m.died) txt += ' Você morreu nos 2 s seguintes.';
   $('mcText').textContent = txt;
+  const dd = duelOf(m);                                   // o duelo em que o tiro caiu (CS-45)
+  $('mcDuel').hidden = !dd; if (dd) $('mcDuel').textContent = duelSentence(dd, m.p);
   drawSpark(m);
   drawKeyLanes(m);
   $('mcard').classList.add('on'); document.body.classList.add('card-on');
@@ -1381,7 +1449,7 @@ let followPending = null, prevPovAlive = null, prevPov = -1, prevTickF = 0;
 function checkFollow(ps) {
   const alive = ps.present && ps.alive;
   if (pov !== prevPov || tick < prevTickF) { followPending = null; prevPovAlive = alive; prevPov = pov; prevTickF = tick; return; }
-  if (playing && !activeMistake && settings.follow !== 'stay' && prevPovAlive && ps.present && !ps.alive) {
+  if (playing && !activeMistake && !activeDuel && settings.follow !== 'stay' && prevPovAlive && ps.present && !ps.alive) {
     const k = killsSorted.findLast?.(e => e.v === pov && e.t <= tick + 1) ?? [...killsSorted].reverse().find(e => e.v === pov && e.t <= tick + 1);
     followPending = { at: (k ? k.t : tick) + FOLLOW_DELAY, killer: k && k.a !== pov ? k.a : -1, team: ps.ct };
   }
@@ -1501,6 +1569,7 @@ function update() {
   // arma na mão (só na visão do jogador, vivo)
   vmOn = !!VM && cam === 'pov' && ps.present && ps.alive;
   if (vmOn) updateViewmodel(ps, dtAnim);
+  paintDuelBar();
   // HUD
   if (ps.present) paintKeys(pov, tick);
   if (ps.present) {

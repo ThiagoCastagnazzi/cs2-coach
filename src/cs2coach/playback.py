@@ -202,18 +202,41 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
             for b in match.bombs.itertuples(index=False) if b.tick >= t0],
         "duels": None if duels is None else duel_events(duels, pid),
     }
+    if meta["duels"]:                                   # erro → duelo em que caiu (CS-45)
+        for m in mistakes:
+            m["duel"] = mistake_duel(meta["duels"], m["p"], m["t"], m["opp"])
     return meta, frames
 
 
 def duel_events(duels: pd.DataFrame, pid) -> list[dict]:
     """Duelos (CS-19) para o meta.json (CS-51): jogadores por índice; `first`/`winner` = −1 quando não houver;
-    `a_shot`/`b_shot` = 1º tiro de cada um no duelo (ou None)."""
+    `a_shot`/`b_shot` = 1º tiro de cada um no duelo (ou None). CS-45: `*_saw` (tick em que viu o outro), `*_react` e
+    `*_exp` (ms), `*_yaw`/`*_pitch` (erro da mira até a cabeça do outro, graus; pitch positivo = mira abaixo)."""
     who = lambda k: pid(k) if k else -1
-    shot = lambda v: None if pd.isna(v) else int(v)
-    return [{"round": int(d.round), "t0": int(d.start), "t1": int(d.end), "a": pid(d.a), "b": pid(d.b),
-             "first": who(d.first_seen_by), "winner": who(d.winner), "a_shot": shot(d.a_first_shot_tick),
-             "b_shot": shot(d.b_first_shot_tick), "dist": int(d.distance)}
-            for d in duels.itertuples(index=False)]
+    num = lambda v, f=int: None if v is None or pd.isna(v) else f(v)
+    out = []
+    for d in duels.itertuples(index=False):
+        e = {"round": int(d.round), "t0": int(d.start), "t1": int(d.end), "a": pid(d.a), "b": pid(d.b),
+             "first": who(d.first_seen_by), "winner": who(d.winner), "a_shot": num(d.a_first_shot_tick),
+             "b_shot": num(d.b_first_shot_tick), "dist": int(d.distance)}
+        for s in "ab":
+            e[f"{s}_saw"] = num(getattr(d, f"{s}_saw_tick", None))
+            e[f"{s}_react"] = num(getattr(d, f"{s}_reaction_ms", None))
+            e[f"{s}_exp"] = num(getattr(d, f"{s}_exposed_ms", None))
+            e[f"{s}_yaw"] = num(getattr(d, f"{s}_aim_yaw_deg", None), float)
+            e[f"{s}_pitch"] = num(getattr(d, f"{s}_aim_pitch_deg", None), float)
+        out.append(e)
+    return out
+
+
+def mistake_duel(duels: list[dict], p: int, t: int, opp: int) -> int | None:
+    """Índice do duelo (em `duel_events`) em que caiu o tiro do jogador `p` no tick `t`; havendo mais de um, o
+    contra `opp` (o adversário do erro), senão o que começou por último."""
+    cand = [i for i, d in enumerate(duels) if p in (d["a"], d["b"]) and d["t0"] - 2 <= t <= d["t1"]]
+    if not cand:
+        return None
+    same = [i for i in cand if opp in (duels[i]["a"], duels[i]["b"])]
+    return max(same or cand, key=lambda i: duels[i]["t0"])
 
 
 def grenade_events(match, t0: int, pidx: dict) -> tuple[list, list]:
