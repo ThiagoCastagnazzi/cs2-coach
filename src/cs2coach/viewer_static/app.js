@@ -530,6 +530,7 @@ function updateNades(t) {
 const focusIdx = meta.focus.length ? meta.focus[0] : 0;
 let lastAnimTick = 0, vmOn = false;
 let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
+const CAMS = ['pov', 'free', 'top'];
 let activeMistake = null, mistakeReached = false;
 const mistakes = meta.mistakes;
 const rounds = meta.rounds;
@@ -537,7 +538,7 @@ const rounds = meta.rounds;
 const startTick = +(params.get('tick') || 0) || (rounds.length ? rounds[0].start : T0);
 tick = Math.max(T0, Math.min(T1, startTick));
 if (params.get('player')) { const k = meta.players.findIndex(p => p.key === params.get('player')); if (k >= 0) pov = k; }
-if (['pov', 'free', 'top'].includes(params.get('cam'))) cam = params.get('cam');
+if (CAMS.includes(params.get('cam'))) cam = params.get('cam');
 
 // seletor de jogador
 meta.players.forEach((pl, i) => {
@@ -614,6 +615,87 @@ let rosterOn = !matchMedia('(max-width: 760px)').matches;
 function setRoster(v) { rosterOn = v; document.body.classList.toggle('roster-off', !v); document.body.classList.toggle('roster-on', v); }
 setRoster(rosterOn);
 
+// ------------------------------------------------------------------ configurações (CS-34)
+// Salvas no navegador. localStorage pode faltar (aba anônima, bloqueado): aí vale só nesta sessão.
+const PHONE = matchMedia('(max-width: 760px)').matches;
+const SETTINGS_KEY = 'cs2coach.settings.v1';
+const SET_DEFAULTS = { labels: true, tracers: true, keys: true, speedo: true, crosshair: true, roster: !PHONE, fov: 90 };
+const SET_ITEMS = [
+  ['roster', 'Lista de jogadores', 'L'],
+  ['labels', 'Nomes sobre os jogadores'],
+  ['tracers', 'Traçantes dos tiros'],
+  ['keys', 'Teclas pressionadas'],
+  ['speedo', 'Medidor de velocidade'],
+  ['crosshair', 'Mira na visão do jogador'],
+];
+let settings = { ...SET_DEFAULTS };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* sem storage */ }
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* sem storage */ } }
+const swEls = {};
+for (const [key, label, hint] of SET_ITEMS) {
+  const b = mk('button', 'sw press'); b.type = 'button'; b.setAttribute('role', 'switch');
+  const tx = mk('span', null, label); if (hint) tx.append(mk('small', null, `Atalho: ${hint}`));
+  b.append(tx, mk('span', 'tr2'));
+  b.addEventListener('click', () => setSetting(key, !settings[key]));
+  $('setList').append(b); swEls[key] = b;
+}
+/** FOV do CS2 é horizontal em 4:3 (90°); o three usa o vertical. */
+const vfovOf = h => 2 * Math.atan(Math.tan(h * Math.PI / 360) * 3 / 4) * 180 / Math.PI;
+function applySetting(key) {
+  const v = settings[key];
+  if (swEls[key]) swEls[key].setAttribute('aria-checked', !!v);
+  if (key === 'roster') setRoster(!!v);
+  else if (key === 'labels') document.body.classList.toggle('labels-off', !v);
+  else if (key === 'tracers') tracers.visible = !!v;
+  else if (key === 'keys') document.body.classList.toggle('keys-off', !v);
+  else if (key === 'speedo') document.body.classList.toggle('speedo-off', !v);
+  else if (key === 'crosshair') document.body.classList.toggle('xhair-off', !v);
+  else if (key === 'fov') {
+    camera.fov = vfovOf(+v); camera.updateProjectionMatrix();
+    $('fovIn').value = v; $('fovOut').textContent = `${v}°`;
+  }
+}
+function setSetting(key, v) { settings[key] = v; applySetting(key); saveSettings(); }
+$('fovIn').addEventListener('input', e => setSetting('fov', +e.target.value));
+function toggleSettings(v = !$('settings').classList.contains('on')) {
+  $('settings').classList.toggle('on', v); $('setBtn').setAttribute('aria-expanded', v);
+}
+$('setBtn').addEventListener('click', e => { e.stopPropagation(); toggleSettings(); });
+addEventListener('pointerdown', e => { if ($('settings').classList.contains('on') && !e.target.closest('#settings, #setBtn')) toggleSettings(false); });
+
+// atalhos: uma lista só, usada na ajuda (?)
+const SHORTCUTS = [
+  ['Espaço', 'Tocar / pausar'], ['← →', 'Voltar / avançar 5 s'], ['Shift + ← →', 'Um frame'],
+  ['[ ]', 'Round anterior / próximo'], ['E', 'Próximo erro (Shift+E: anterior)'],
+  ['1 – 5', 'Ver por um TR'], ['6 – 0', 'Ver por um CT'], ['Q / R', 'Jogador vivo anterior / próximo'],
+  ['C', 'Trocar a câmera (Shift+C: volta)'], ['L', 'Mostrar / esconder a lista de jogadores'],
+  ['X', 'Raio-X'], ['G', 'Granadas'], ['?', 'Esta ajuda'], ['Esc', 'Fechar painel, cartão ou ajuda'],
+];
+$('helpGrid').replaceChildren(...SHORTCUTS.map(([k, d]) => { const r = mk('div'); r.append(mk('span', null, d), mk('kbd', null, k)); return r; }));
+function toggleHelp(v = !$('help').classList.contains('on')) { $('help').classList.toggle('on', v); if (v) { toggleSettings(false); $('helpClose').focus(); } }
+$('helpBtn').addEventListener('click', () => toggleHelp(true));
+$('helpClose').addEventListener('click', () => toggleHelp(false));
+$('help').addEventListener('click', e => { if (e.target === $('help')) toggleHelp(false); });
+
+let toastTimer = 0;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); }
+/** Link para este tick/jogador/câmera (abre neste PC enquanto a mesma demo estiver aberta no visualizador). */
+function momentUrl() {
+  const q = new URLSearchParams({ tick: String(Math.round(tick)), player: meta.players[pov].key, cam });
+  return `${location.origin}/?${q}`;
+}
+async function copyText(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; } catch { /* sem permissão: cai no método antigo */ }
+  const ta = mk('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.append(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove(); return ok;
+}
+$('copyLink').addEventListener('click', async () => {
+  const url = momentUrl();
+  history.replaceState(null, '', url);                 // a barra de endereço também fica com o momento
+  toast(await copyText(url) ? 'Link do momento copiado' : 'Não deu para copiar: o link está na barra de endereço');
+});
+
 // ------------------------------------------------------------------ rounds / placar
 function roundAt(t) {
   let r = null;
@@ -671,7 +753,6 @@ $('prevRound').addEventListener('click', () => { clearMistake(); const k = round
 $('nextRound').addEventListener('click', () => { clearMistake(); const k = roundIndex(tick); seek(rounds[Math.min(rounds.length - 1, k + 1)].start); });
 function setRate(r) { rate = r; document.querySelectorAll('#rates button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === r)); }
 document.querySelectorAll('#rates button').forEach(b => b.addEventListener('click', () => setRate(+b.dataset.rate)));
-const CAMS = ['pov', 'free', 'top'];
 function setCam(c, animate = true) {
   cam = c; document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === c));
   document.body.classList.toggle('pov', c === 'pov');
@@ -838,7 +919,7 @@ $('mcClose').addEventListener('click', () => { hideCard(); setRate(1); setPlayin
 
 // ------------------------------------------------------------------ teclado (nunca anima)
 addEventListener('keydown', e => {
-  if (e.target.closest?.('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((e.target.closest?.('input, select, textarea') && e.key !== 'Escape') || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key;
   if (k === ' ') { e.preventDefault(); $('play').click(); }
   else if (k === 'ArrowLeft') { e.preventDefault(); seek(tick - (e.shiftKey ? STEP : 320)); }
@@ -850,10 +931,15 @@ addEventListener('keydown', e => {
   else if (k === 'q' || k === 'Q') cyclePov(-1);
   else if (k === 'r' || k === 'R') cyclePov(1);
   else if (k === 'c' || k === 'C') setCam(CAMS[(CAMS.indexOf(cam) + (e.shiftKey ? CAMS.length - 1 : 1)) % CAMS.length], false);
-  else if (k === 'l' || k === 'L') setRoster(!rosterOn);       // Tab fica para navegar com o teclado
+  else if (k === 'l' || k === 'L') setSetting('roster', !rosterOn);   // Tab fica para navegar com o teclado
+  else if (k === '?') toggleHelp();
   else if (k === 'x' || k === 'X') setXray(!xray);
   else if (k === 'g' || k === 'G') setNades(!showNades);
-  else if (k === 'Escape') { hideCard(); togglePanel(false); }
+  else if (k === 'Escape') {
+    if ($('help').classList.contains('on')) toggleHelp(false);
+    else if ($('settings').classList.contains('on')) toggleSettings(false);
+    else { hideCard(); togglePanel(false); }
+  }
 });
 
 // ------------------------------------------------------------------ quadro a quadro
@@ -1016,8 +1102,9 @@ function loop(now) {
 
 // gancho para testes automáticos e para depurar no console
 window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, mistakes: mine,
-  grenades: nades, effects, setNades, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
+  grenades: nades, effects, setNades, setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; } };
 
+for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
 setCam(cam, false);
 $('loading').remove();
 if (params.get('errors') === '1') togglePanel(true);

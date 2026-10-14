@@ -103,6 +103,9 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   abates/mortes e vida. Clique numa linha ou use **1–5** (TR) / **6–0** (CT) para ver por aquele jogador;
   **Q/R** = anterior/próximo vivo; **L** mostra/esconde a lista (no celular ela começa escondida; o seletor do topo
   continua). `Tab` não foi usado de propósito: é a tecla de navegar pelos botões com o teclado.
+- **Configurações (CS-34):** a engrenagem no topo liga/desliga lista de jogadores, nomes, traçantes, teclas, medidor
+  e mira, e ajusta o campo de visão (90° = o do CS2). Fica salvo no navegador. Ali também ficam **"Copiar link deste
+  momento"** (tick + jogador + câmera; abre neste PC com a mesma demo no visualizador) e a lista de atalhos (`?`).
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -564,6 +567,11 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   (lado, vivo, HP, arma, K/D, câmera) mudou; as teclas são refeitas quando muda quem está em cada lado (troca no
   intervalo). `slots[k]` = jogador da tecla k+1. K/D conta `meta.kills` até o tick (suicídio não conta abate).
   Com o cartão do erro aberto em tela baixa (≤ 940 px) a lista some para não cobrir o cartão.
+- **Configurações (CS-34):** `settings` em `localStorage` (`cs2coach.settings.v1`, com `try/catch`: sem storage vale só
+  na sessão); `applySetting` liga cada opção (classes `labels-off`, `keys-off`, `speedo-off`, `xhair-off` no `body`,
+  `tracers.visible`, FOV). O FOV é o horizontal em 4:3 como no CS2 e vira vertical para o three
+  (`2·atan(tan(h/2)·3/4)`: 90° → 73,7°). A ajuda (`?`) é gerada de `SHORTCUTS`, a única lista de atalhos.
+  `Esc` fecha primeiro a ajuda, depois as configurações, depois cartão/painel, e funciona com foco no controle de FOV.
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
   `setCam`, `slots` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
