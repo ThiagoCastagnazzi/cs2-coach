@@ -117,6 +117,9 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   dois no mesmo quadro. No cartão do erro, **"Ver de fora"** abre ela e **"Visão do inimigo"** (ou `V`) abre uma janela
   no canto com o que o adversário via naquele momento (Esc fecha). Adversário = quem você acertou ou, se errou, o
   inimigo vivo mais perto da sua mira (até 45°).
+- **Radar (CS-38):** minimapa no canto inferior esquerdo (tecla `M` ou Configurações): pontos por time com o traço da
+  mira, X nos mortos, smokes e fogo, o jogador da câmera com anel branco; contorno mais claro = andar de cima. Clique
+  num ponto para ver por aquele jogador; clique no fundo leva a câmera "Órbita" para aquele lugar.
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
   `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
@@ -606,6 +609,12 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
   da 3ª pessoa evita parede. (A versão "de lado" foi descartada: em duelo longo a câmera precisava ficar dentro de
   parede para caber os dois.) Visão do adversário: `pipCam` renderizada com `setViewport`/`setScissor` no retângulo do
   `#pip` (a moldura HTML fica por cima), escondendo o corpo dele; custa um segundo render por frame só com a janela aberta.
+- **Radar (CS-38):** o fundo é o próprio mapa renderizado uma vez por uma `OrthographicCamera` de cima (512 px, sem
+  céu/névoa, jogadores e granadas escondidos) para um `WebGLRenderTarget`, lido com `readRenderTargetPixels` (de baixo
+  para cima: as linhas são invertidas) e passado para um canvas 2D com filtro mais escuro. A câmera fica 160 u acima
+  do jogador mais alto da partida (`mapBox`), então telhados mais altos que isso não entram e os corredores aparecem.
+  Funciona com mapa, mapa com textura e nuvem de pontos, sem arquivo novo da Valve. O quadrado é a caixa das posições
+  dos jogadores com 8% de folga. Pontos/mira/efeitos são redesenhados no canvas 2D a cada frame.
 - `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
   `setCam`, `slots`, `settings`, `setSetting`, `momentUrl`, `screenOf` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`

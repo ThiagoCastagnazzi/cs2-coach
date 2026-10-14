@@ -31,7 +31,7 @@ button, select { font: inherit; color: inherit; touch-action: manipulation; user
 
 #app { position: fixed; inset: 0; display: grid; grid-template-rows: 1fr auto; }
 #stage { position: relative; overflow: hidden; }
-#stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#stage > canvas:not(.radar) { display: block; width: 100%; height: 100%; touch-action: none; }
 
 /* topo */
 .top { position: absolute; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top, 0px)); display: flex; align-items: flex-start; gap: 8px; pointer-events: none; z-index: 5; }
@@ -176,6 +176,14 @@ body.keys-off .keys, body.speedo-off .speedo, body.xhair-off .crosshair, body.la
 .pip-close { pointer-events: auto; width: 26px; height: 26px; border: 0; border-radius: 8px; background: rgba(0,0,0,0.35); cursor: pointer; font-size: 16px; line-height: 1; }
 body.panel-on .pip { transform: translateX(-372px); }
 @media (max-width: 760px) { .pip { right: 12px; left: auto; top: 54px; bottom: auto; width: 46vw; } body.panel-on .pip { transform: none; } }
+
+/* radar 2D (CS-38) */
+.radar { position: absolute; left: 12px; bottom: 84px; width: 232px; height: 232px; z-index: 4; border-radius: 14px; display: none; cursor: crosshair; touch-action: manipulation; }
+body.radar-on .radar { display: block; }
+body:not(.pov):not(.tp) .radar { bottom: 12px; }
+body.card-on .radar { display: none; }
+@media (max-height: 780px) and (min-width: 761px) { .radar { width: 170px; height: 170px; } }
+@media (max-width: 760px) { .radar { width: 150px; height: 150px; top: 54px; bottom: auto !important; left: 12px; } body.roster-on .radar { display: none; } }
 
 /* cartão do erro */
 .mcard { position: absolute; left: 12px; bottom: 92px; width: min(420px, calc(100% - 24px)); z-index: 6; padding: 16px; border-radius: 16px; display: none; }
@@ -338,6 +346,8 @@ body.panel-on .killfeed { transform: translateX(-372px); }
         <div class="acts2"><button class="btn press" id="helpClose" type="button">Fechar <kbd>Esc</kbd></button></div></div>
     </div>
     <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
+
+    <canvas class="radar glass" id="radar" width="240" height="240" role="img" aria-label="Radar: clique num ponto para ver por aquele jogador (M liga/desliga)"></canvas>
 
     <div class="pip" id="pip" aria-label="Visão do adversário">
       <div class="pip-x" aria-hidden="true"></div>

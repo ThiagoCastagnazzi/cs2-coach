@@ -621,9 +621,10 @@ setRoster(rosterOn);
 // Salvas no navegador. localStorage pode faltar (aba anônima, bloqueado): aí vale só nesta sessão.
 const PHONE = matchMedia('(max-width: 760px)').matches;
 const SETTINGS_KEY = 'cs2coach.settings.v1';
-const SET_DEFAULTS = { labels: true, tracers: true, keys: true, speedo: true, crosshair: true, roster: !PHONE, fov: 90, follow: 'killer' };
+const SET_DEFAULTS = { labels: true, tracers: true, keys: true, speedo: true, crosshair: true, roster: !PHONE, radar: !PHONE, fov: 90, follow: 'killer' };
 const SET_ITEMS = [
   ['roster', 'Lista de jogadores', 'L'],
+  ['radar', 'Radar (minimapa)', 'M'],
   ['labels', 'Nomes sobre os jogadores'],
   ['tracers', 'Traçantes dos tiros'],
   ['keys', 'Teclas pressionadas'],
@@ -648,6 +649,7 @@ function applySetting(key) {
   if (swEls[key]) swEls[key].setAttribute('aria-checked', !!v);
   if (key === 'roster') setRoster(!!v);
   else if (key === 'labels') document.body.classList.toggle('labels-off', !v);
+  else if (key === 'radar') { document.body.classList.toggle('radar-on', !!v); if (v) buildRadarBg(); }
   else if (key === 'tracers') tracers.visible = !!v;
   else if (key === 'keys') document.body.classList.toggle('keys-off', !v);
   else if (key === 'speedo') document.body.classList.toggle('speedo-off', !v);
@@ -676,7 +678,7 @@ const SHORTCUTS = [
   ['1 – 5', 'Ver por um TR'], ['6 – 0', 'Ver por um CT'], ['Q / R', 'Jogador vivo anterior / próximo'],
   ['C', 'Trocar a câmera (Shift+C: volta)'], ['W A S D', 'Voo: andar (arrastar = olhar)'], ['E / Q', 'Voo: subir / descer'],
   ['Shift', 'Voo: mais rápido (roda: velocidade)'], ['L', 'Mostrar / esconder a lista de jogadores'],
-  ['V', 'Visão do adversário (janela no canto)'], ['X', 'Raio-X'], ['G', 'Granadas'], ['?', 'Esta ajuda'], ['Esc', 'Fechar painel, cartão ou ajuda'],
+  ['V', 'Visão do adversário (janela no canto)'], ['M', 'Radar'], ['X', 'Raio-X'], ['G', 'Granadas'], ['?', 'Esta ajuda'], ['Esc', 'Fechar painel, cartão ou ajuda'],
 ];
 $('helpGrid').replaceChildren(...SHORTCUTS.map(([k, d]) => { const r = mk('div'); r.append(mk('span', null, d), mk('kbd', null, k)); return r; }));
 function toggleHelp(v = !$('help').classList.contains('on')) { $('help').classList.toggle('on', v); if (v) { toggleSettings(false); $('helpClose').focus(); } }
@@ -1041,6 +1043,7 @@ addEventListener('keydown', e => {
   else if (k === 'l' || k === 'L') setSetting('roster', !rosterOn);   // Tab fica para navegar com o teclado
   else if (k === '?') toggleHelp();
   else if (k === 'v' || k === 'V') setPip(!pipOn);
+  else if (k === 'm' || k === 'M') setSetting('radar', !settings.radar);
   else if (k === 'x' || k === 'X') setXray(!xray);
   else if (k === 'g' || k === 'G') setNades(!showNades);
   else if (k === 'Escape') {
@@ -1116,6 +1119,92 @@ function renderPip() {
   renderer.setScissorTest(false); renderer.setViewport(0, 0, stage.clientWidth, stage.clientHeight);
   g.visible = was;
 }
+
+// ------------------------------------------------------------------ radar 2D (CS-38)
+// Fundo = o próprio mapa visto de cima por uma câmera ortográfica, renderizado uma vez para uma textura e copiado
+// para um canvas 2D. A câmera fica 1,6 (160 u) acima do jogador mais alto da partida: telhados acima disso não entram,
+// então dá para ver os corredores. Pontos, mira, smokes e fogo são desenhados por cima a cada frame (canvas 2D).
+const RADAR_PX = 512;
+let radarBg = null, radarView = null;          // radarView: centro/meia-largura na cena (x, z) do quadrado do radar
+function buildRadarBg() {
+  if (radarBg) return;
+  mapBox ||= computeMapBox();
+  const c = mapBox.getCenter(new THREE.Vector3()), sz = mapBox.getSize(new THREE.Vector3());
+  const half = Math.max(sz.x, sz.z) / 2 * 1.08;
+  radarView = { cx: c.x, cz: c.z, half };
+  const top = mapBox.max.y + 1.6;
+  const oc = new THREE.OrthographicCamera(-half, half, half, -half, 0.01, top - mapBox.min.y + 30);
+  oc.up.set(0, 0, -1); oc.position.set(c.x, top, c.z); oc.lookAt(c.x, mapBox.min.y - 10, c.z);
+  const rt = new THREE.WebGLRenderTarget(RADAR_PX, RADAR_PX, { colorSpace: THREE.SRGBColorSpace });
+  const hidden = [];
+  for (const o of [nadeGroup, fxGroup, tracers, ...players.map(p => p.grp)]) { hidden.push([o, o.visible]); o.visible = false; }
+  const fog = scene.fog, bg = scene.background, cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+  scene.fog = null; scene.background = null; renderer.setClearColor(0x000000, 0);      // sem céu: onde não há mapa fica transparente
+  renderer.setRenderTarget(rt); renderer.render(scene, oc); renderer.setRenderTarget(null);
+  scene.fog = fog; scene.background = bg; renderer.setClearColor(cc, ca); for (const [o, v] of hidden) o.visible = v;
+  const px = new Uint8Array(RADAR_PX * RADAR_PX * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, RADAR_PX, RADAR_PX, px);
+  rt.dispose();
+  const img = new ImageData(RADAR_PX, RADAR_PX);
+  for (let y = 0; y < RADAR_PX; y++) img.data.set(px.subarray((RADAR_PX - 1 - y) * RADAR_PX * 4, (RADAR_PX - y) * RADAR_PX * 4), y * RADAR_PX * 4);   // WebGL lê de baixo para cima
+  const raw0 = document.createElement('canvas'); raw0.width = raw0.height = RADAR_PX; raw0.getContext('2d').putImageData(img, 0, 0);
+  radarBg = document.createElement('canvas'); radarBg.width = radarBg.height = RADAR_PX;
+  const g = radarBg.getContext('2d');
+  g.fillStyle = '#101114'; g.fillRect(0, 0, RADAR_PX, RADAR_PX);
+  g.filter = 'saturate(0.55) brightness(0.72) contrast(1.1)'; g.drawImage(raw0, 0, 0); g.filter = 'none';
+}
+/** Cena (x, z) → pixel do radar (0..1 do lado). */
+function radarUV(x, z) { const v = radarView; return [(x - (v.cx - v.half)) / (2 * v.half), (z - (v.cz - v.half)) / (2 * v.half)]; }
+const radarCv = $('radar'), rctx = radarCv.getContext('2d');
+let radarDots = [];
+function drawRadar() {
+  if (!settings.radar || !radarBg) return;
+  const dpr = Math.min(devicePixelRatio || 1, 2), W = radarCv.clientWidth;
+  if (radarCv.width !== Math.round(W * dpr)) { radarCv.width = radarCv.height = Math.round(W * dpr); }
+  const R = radarCv.width, k = R;
+  rctx.drawImage(radarBg, 0, 0, R, R);
+  // smokes e fogo ativos
+  if (showNades) for (const e of effects) {
+    if (e.type !== 'smoke' && e.type !== 'fire' || tick < e.t0 || tick > e.t1) continue;
+    const [u, w] = radarUV(e.mesh.position.x, e.mesh.position.z), r = (e.type === 'smoke' ? 1.44 : 1.25) / (2 * radarView.half) * k;
+    rctx.beginPath(); rctx.arc(u * k, w * k, r, 0, Math.PI * 2);
+    rctx.fillStyle = e.type === 'smoke' ? 'rgba(220,224,230,0.55)' : 'rgba(255,122,26,0.45)'; rctx.fill();
+  }
+  // jogadores: mortos com X, vivos com ponto + traço da mira; mais claro = mais alto (andares)
+  const yr = Math.max(0.5, mapBox.max.y - mapBox.min.y);
+  radarDots = [];
+  const order = [...players].sort((a, b) => (a.i === pov) - (b.i === pov));   // o da câmera por cima
+  for (const pl of order) {
+    const s = pl.s; if (!s.present) continue;
+    const [u, w] = radarUV(s.x * S, -s.y * S), x = u * k, y = w * k;
+    const col = s.ct ? '#6aa6e8' : '#e3a53c', d = 4.2 * dpr;
+    if (!s.alive) {
+      rctx.strokeStyle = 'rgba(239,139,139,0.8)'; rctx.lineWidth = 1.6 * dpr; rctx.beginPath();
+      rctx.moveTo(x - 3 * dpr, y - 3 * dpr); rctx.lineTo(x + 3 * dpr, y + 3 * dpr); rctx.moveTo(x + 3 * dpr, y - 3 * dpr); rctx.lineTo(x - 3 * dpr, y + 3 * dpr); rctx.stroke();
+      continue;
+    }
+    const h = Math.max(0, Math.min(1, (s.z * S - mapBox.min.y) / yr));
+    rctx.strokeStyle = col; rctx.lineWidth = 1.6 * dpr; rctx.beginPath();
+    rctx.moveTo(x, y); rctx.lineTo(x + Math.cos(s.yaw) * 11 * dpr, y - Math.sin(s.yaw) * 11 * dpr); rctx.stroke();
+    rctx.beginPath(); rctx.arc(x, y, d, 0, Math.PI * 2); rctx.fillStyle = col; rctx.fill();
+    rctx.lineWidth = (pl.i === pov ? 2.2 : 1.2) * dpr;
+    rctx.strokeStyle = pl.i === pov ? '#ffffff' : `rgba(${Math.round(40 + 215 * h)},${Math.round(40 + 215 * h)},${Math.round(40 + 215 * h)},0.9)`;
+    rctx.stroke();
+    radarDots.push([pl.i, x / dpr, y / dpr]);
+  }
+}
+radarCv.addEventListener('click', e => {
+  if (!radarView) return;
+  const r = radarCv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = -1, bd = 10;
+  for (const [i, dx, dy] of radarDots) { const d = Math.hypot(dx - x, dy - y); if (d < bd) { bd = d; best = i; } }
+  if (best >= 0) { setPov(best); return; }
+  // fundo: leva a câmera "Órbita" para aquele ponto do mapa
+  const sx = radarView.cx - radarView.half + x / r.width * 2 * radarView.half, sz = radarView.cz - radarView.half + y / r.height * 2 * radarView.half;
+  const target = new THREE.Vector3(sx, (mapBox.min.y + mapBox.max.y) / 2, sz);
+  if (cam !== 'free') setCam('free', false);
+  flyTo(target, target.clone().add(new THREE.Vector3(0, 9, 7)), true);
+});
 
 // ------------------------------------------------------------------ seguir ao morrer (CS-35)
 // Só tocando para frente e fora do "Meus erros". A troca vem 1,5 s depois da morte (dá para ver a morte);
@@ -1303,6 +1392,7 @@ function update() {
     }));
   }
   paintRoster();
+  drawRadar();
   // timeline
   $('prog').style.transform = `scaleX(${(tick - T0) / (T1 - T0)})`;
   $('head').style.left = pct(tick) + '%';
