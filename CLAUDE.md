@@ -97,10 +97,14 @@ cs2coach map --textures de_dust2                :: também gera o mapa com as te
   nas 4 direções, com a pose de rifle, pistola ou faca conforme a arma na mão. `--no-agents` volta às cápsulas.
 - **Arma na mão:** na visão do jogador aparecem os braços e a arma do CS2 (a do tick), com saque na troca, tiro em
   cada disparo e recarga quando ele aperta R. Na 1ª vez extrai os braços de cada time (~10 s) e as armas que aparecem
-  na demo (~1 s cada) para `maps\modelsiewmodels\`. `--no-viewmodel` desliga.
+  na demo (~1 s cada) para `maps\models\viewmodels\`. `--no-viewmodel` desliga.
 - **Teclas:** o teclado no canto mostra o que o jogador da câmera está apertando (W A S D, Shift, Ctrl, pulo, M1, M2, R, E).
+- **Jogadores (CS-33):** a lista no canto superior esquerdo mostra os 10 (TR e CT do round atual) com tecla, nome, arma,
+  abates/mortes e vida. Clique numa linha ou use **1–5** (TR) / **6–0** (CT) para ver por aquele jogador;
+  **Q/R** = anterior/próximo vivo; **L** mostra/esconde a lista (no celular ela começa escondida; o seletor do topo
+  continua). `Tab` não foi usado de propósito: é a tecla de navegar pelos botões com o teclado.
 - **Controles:** Espaço = play/pausa · ← → = 5 s (Shift = 1 frame) · `[` `]` = round · `E` = próximo erro ·
-  `1` visão do jogador · `2` câmera livre · `3` de cima · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
+  `C` alterna a câmera (Shift+C volta) · `X` raio-X · `G` granadas · Esc fecha painel/cartão.
 - **Granadas:** a trajetória de cada granada aparece enquanto ela voa (branco = smoke, amarelo = flash,
   vermelho = HE, laranja = molotov/incendiária), a smoke vira uma nuvem cinza (~144 u de raio) pelo tempo
   real dela, o molotov um disco laranja no chão, e flash/HE um estouro curto. O botão "Granadas" (ou `G`) esconde tudo.
@@ -148,7 +152,7 @@ As tasks do projeto ficam no Linear: **https://linear.app/cs-coach-demo/team/CS/
 | Fase 3 — Visibilidade, duelos e peeks | CS-7, CS-19, CS-21, CS-22 |
 | Fase 4 — Sensibilidade, benchmark e ML | CS-8, CS-9, CS-23 |
 | Fase 5 — Coach com IA e automação | CS-10, CS-11, CS-12 |
-| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26, CS-27, CS-28, CS-29, CS-30 |
+| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26, CS-27, CS-28, CS-29, CS-30, CS-31, CS-32, CS-33 a CS-40 |
 
 Convenções (fluxo completo em **`CONTRIBUTING.md`** — siga sempre):
 - **1 task = 1 branch = 1 PR = 1 merge (squash).** Nada direto na `main`.
@@ -556,7 +560,12 @@ Rotas: `/` (index.html), `/static/*`, `/vendor/*` (three.js), `/api/meta.json`, 
     arma; o servidor lê esses arquivos do disco quando o navegador pede (`Path` em `files`).
   - Animação no relógio da demo: `draw` na troca (se estiver tocando; pausado entra direto no `idle`), `shoot` nos
     `meta.shots` do jogador, `reload` na borda de subida do R (`keys`).
-- `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades` (testes e depuração).
+- **Lista de jogadores (CS-33):** `paintRoster` roda a cada frame mas só mexe no DOM da linha cuja assinatura
+  (lado, vivo, HP, arma, K/D, câmera) mudou; as teclas são refeitas quando muda quem está em cada lado (troca no
+  intervalo). `slots[k]` = jogador da tecla k+1. K/D conta `meta.kills` até o tick (suicídio não conta abate).
+  Com o cartão do erro aberto em tela baixa (≤ 940 px) a lista some para não cobrir o cartão.
+- `window.cs2coach` expõe `seek`, `tick`, `playMistake`, `grenades`, `effects`, `setNades`, `setPov`, `pov`, `cam`,
+  `setCam`, `slots` (testes e depuração).
 - `report/vendor/` também tem `loaders/GLTFLoader.js`, `utils/SkeletonUtils.js` e `utils/BufferGeometryUtils.js`
   (three r170), mapeados no importmap do `index.html`.
 
