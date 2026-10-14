@@ -205,7 +205,46 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
     if meta["duels"]:                                   # erro → duelo em que caiu (CS-45)
         for m in mistakes:
             m["duel"] = mistake_duel(meta["duels"], m["p"], m["t"], m["opp"])
+    add_ghosts(mistakes, first, tk, meta["duels"])
     return meta, frames
+
+
+GHOST_CATS = {"EM_MOVIMENTO", "ATIROU_CEDO", "PAROU_DEVAGAR"}
+GHOST_FALLBACK = 16    # ticks (250 ms) antes do clique quando não há duelo nem parada medida
+GHOST_MAX_BEFORE = 128  # só usa o "viu o adversário" se foi até 2 s antes do clique
+
+
+def add_ghosts(mistakes: list[dict], first: pd.DataFrame, tk: pd.DataFrame, duels: list[dict] | None) -> None:
+    """`mistakes[].ghost` (CS-46): o counter-strafe simulado (`ghost.ghost_track`) nos erros de movimento.
+
+    Começa no tick em que o jogador viu o adversário (CS-45), se foi até 2 s antes do clique; senão, nas paradas
+    lentas, no último tick "correndo" (`stop_ticks` + `wait_ticks` do movement.py); senão, 250 ms antes do clique.
+    `opp_shot` = 1º tiro do adversário no duelo (tick absoluto) ou None."""
+    from .ghost import ghost_track
+    want = [(m, r) for m, r in zip(mistakes, first.itertuples(index=False)) if m["cat"] in GHOST_CATS]
+    if not want:
+        return
+    cols = ["tick", "X", "Y", "Z", "speed"]
+    track = {p: g.set_index("tick")[cols[1:]] for p, g in tk[tk["player"].isin({r.player for _, r in want})][cols + ["player"]]
+             .groupby("player")}
+    for m, r in want:
+        d = duels[m["duel"]] if duels and m.get("duel") is not None else None
+        side = None if d is None else ("a" if d["a"] == m["p"] else "b")
+        saw = None if d is None else d[f"{side}_saw"]
+        if saw is not None and m["t"] - GHOST_MAX_BEFORE <= saw < m["t"]:
+            t0, src = int(saw), "viu"
+        elif m["cat"] == "PAROU_DEVAGAR" and not (pd.isna(r.stop_ticks) or pd.isna(r.wait_ticks)):
+            t0, src = int(r.tick - r.wait_ticks - r.stop_ticks), "parada"
+        else:
+            t0, src = m["t"] - GHOST_FALLBACK, "antes"
+        g = track.get(r.player)
+        if g is None or t0 not in g.index or (t0 - 1) not in g.index:
+            continue
+        a, b = g.loc[t0 - 1], g.loc[t0]
+        gh = ghost_track((a.X, b.X), (a.Y, b.Y), b.Z, b.speed, m["max"], m["acc"], t0, m["t"])
+        gh["from"] = src
+        gh["opp_shot"] = None if d is None else d["b_shot" if side == "a" else "a_shot"]
+        m["ghost"] = gh
 
 
 def duel_events(duels: pd.DataFrame, pid) -> list[dict]:
