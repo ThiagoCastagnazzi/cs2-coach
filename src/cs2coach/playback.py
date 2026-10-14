@@ -2,6 +2,8 @@
 
 frames.bin (zlib, int16 little-endian): para cada frame (a cada STEP ticks) e cada jogador,
 FIELDS valores na ordem de `FIELD_NAMES`. Ausente = -32768.
+`keys` = teclas apertadas (bits na ordem de parsing.KEY_NAMES), OR dos STEP ticks do frame
+para não perder um toque de 1 tick (o counter-strafe dura 2 a 4 ticks).
 
 meta.json: jogadores, rounds, kills, tiros, erros (primeiros tiros classificados), armas.
 """
@@ -16,10 +18,12 @@ import pandas as pd
 
 from .config import DEFAULT_CONFIG, MS_PER_TICK, AnalysisConfig
 from .detectors.movement import CATEGORIES, INACCURATE, LABELS
+from .parsing import KEY_NAMES
 from .weapons import WEAPONS, display_name
 
 STEP = 2
-FIELD_NAMES = ["x", "y", "z", "yaw100", "pitch100", "speed", "hp", "flags", "weapon"]
+FIELD_NAMES = ["x", "y", "z", "yaw100", "pitch100", "speed", "hp", "flags", "weapon", "keys"]
+KEYS_WINDOW = 48   # ticks de teclas antes de cada erro (750 ms, a mesma janela do mini-gráfico)
 FIELDS = len(FIELD_NAMES)
 MISSING = -32768
 SEVERITY = {"PARADO": "good", "COUNTER_STRAFE": "good", "PAROU_DEVAGAR": "warning",
@@ -64,6 +68,16 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
             _i16(sel["speed"]), _i16(sel["health"]), flags, wcol.astype(np.int16)]
     for k, c in enumerate(cols):
         data[fi, pi, k] = c
+    has_keys = "keys" in tk
+    kf = FIELD_NAMES.index("keys")
+    if has_keys:
+        allk = tk[tk["tick"] >= t0]
+        acc = np.zeros((nf, len(players)), dtype=np.uint16)
+        np.bitwise_or.at(acc, (((allk["tick"].to_numpy() - t0) // STEP).astype(np.int64),
+                               allk["player"].map(pidx).to_numpy().astype(np.int64)),
+                         allk["keys"].to_numpy().astype(np.uint16))
+        present = data[:, :, 0] != MISSING
+        data[:, :, kf] = np.where(present, acc.astype(np.int16), MISSING)
     frames = zlib.compress(data.astype("<i2").tobytes(), 6)
 
     # ---- eventos
@@ -77,6 +91,22 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
     focus = [p["player"] for p in report["players"]]
     worst = {p["player"]: [m["tick"] for m in p["worst_moments"]] for p in report["players"]}
     first = shots[shots["first_shot"] & shots["player"].isin(focus)].sort_values("tick")
+    key_series = {}
+    if has_keys:  # teclas tick a tick (sem o OR dos frames) de quem tem erro listado
+        for p, g in tk[tk["player"].isin(set(first["player"]))].groupby("player"):
+            lo = int(g["tick"].min())
+            arr = np.zeros(int(g["tick"].max()) - lo + 1, dtype=np.int64)
+            arr[g["tick"].to_numpy() - lo] = g["keys"].to_numpy()
+            key_series[p] = (lo, arr)
+
+    def keys_before(p, t):
+        if p not in key_series:
+            return None
+        lo, arr = key_series[p]
+        idx = np.arange(t - KEYS_WINDOW, t + 1) - lo
+        ok = (idx >= 0) & (idx < len(arr))
+        return np.where(ok, arr[np.clip(idx, 0, len(arr) - 1)], 0).tolist()
+
     mistakes = []
     for r in first.itertuples(index=False):
         mistakes.append({
@@ -88,6 +118,7 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
             "stop_ms": None if pd.isna(r.stop_ticks) else round(r.stop_ticks * MS_PER_TICK),
             "wait_ms": None if pd.isna(r.wait_ticks) else round(r.wait_ticks * MS_PER_TICK),
             "worst": int(r.tick) in set(worst.get(r.player, [])),
+            "keys": keys_before(r.player, int(r.tick)),
         })
 
     rounds = [] if match.rounds is None else [
@@ -108,5 +139,6 @@ def build_playback(match, shots: pd.DataFrame, report: dict[str, Any],
         "rounds": rounds, "kills": kills, "shots": shot_ev,
         "mistakes": mistakes, "categories": CATEGORIES, "labels": LABELS,
         "inaccurate": sorted(INACCURATE),
+        "has_keys": has_keys, "key_names": KEY_NAMES, "keys_window": KEYS_WINDOW,
     }
     return meta, frames

@@ -15,6 +15,22 @@ import pandas as pd
 
 from .weapons import is_gun
 
+# Teclas que o visualizador mostra. Ordem = bit na coluna `keys` (uint16) de MatchData.ticks.
+# Valor = bit no bitfield `buttons` do demoparser2 (src/parser/src/maps.rs → BUTTONMAP).
+# Conferido na demo de teste: W → velocidade para frente, A → para a esquerda, Shift → ~70 u/s.
+KEY_NAMES = ["W", "A", "S", "D", "JUMP", "DUCK", "WALK", "FIRE", "M2", "RELOAD", "USE"]
+_BUTTON_BITS = [3, 9, 4, 10, 1, 2, 16, 0, 11, 13, 5]
+
+
+def buttons_to_keys(buttons) -> np.ndarray:
+    """Bitfield `buttons` (u64 do demoparser2; NaN = sem dado) → uint16 compacto na ordem de KEY_NAMES."""
+    b = np.nan_to_num(np.asarray(buttons, dtype=np.float64), nan=0).astype(np.uint64)
+    out = np.zeros(b.shape, dtype=np.uint16)
+    for i, bit in enumerate(_BUTTON_BITS):
+        out |= (((b >> np.uint64(bit)) & np.uint64(1)).astype(np.uint16) << np.uint16(i))
+    return out
+
+
 GUN_HURT_EXCLUDE = {"inferno", "hegrenade", "molotov", "incgrenade", "flashbang",
                     "smokegrenade", "decoy", "world", "planted_c4", "knife", "taser"}
 
@@ -31,7 +47,8 @@ class MatchData:
     speeds: velocidade horizontal por tick e por jogador
             tick, player, speed
     ticks:  estado completo por tick e por jogador (usado no mapa 3D / replay / visualizador)
-            tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck (0..1), weapon
+            tick, player, X, Y, Z, pitch, yaw, speed, alive, team, health, duck (0..1), weapon,
+            keys (uint16, bits na ordem de KEY_NAMES; só existe se a demo tiver `buttons`)
     rounds: um round por linha: round, start (fim do freeze), end, winner (2=T, 3=CT)
     """
 
@@ -126,8 +143,12 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
     })
 
     # --- Estado por tick (velocidade, posição, mira) ----------------------
-    tk = parser.parse_ticks(["X", "Y", "Z", "pitch", "yaw", "velocity_X", "velocity_Y",
-                             "is_alive", "team_num", "health", "duck_amount", "active_weapon_name"])
+    props = ["X", "Y", "Z", "pitch", "yaw", "velocity_X", "velocity_Y",
+             "is_alive", "team_num", "health", "duck_amount", "active_weapon_name"]
+    try:
+        tk = parser.parse_ticks(props + ["buttons"])
+    except Exception:  # demo antiga/sem a prop: segue sem as teclas
+        tk = parser.parse_ticks(props)
     ticks = pd.DataFrame({
         "tick": tk["tick"].astype(int),
         "player": _keys(tk["steamid"], tk["name"]),
@@ -139,6 +160,7 @@ def load_demo(path: str | Path, include_warmup: bool = False) -> MatchData:
         "health": tk["health"].fillna(0).astype("int16"),
         "duck": (tk["duck_amount"] if "duck_amount" in tk else 0.0).fillna(0).astype("float32"),
         "weapon": tk["active_weapon_name"].astype("category"),
+        **({"keys": buttons_to_keys(tk["buttons"])} if "buttons" in tk and tk["buttons"].notna().any() else {}),
     }).sort_values(["player", "tick"]).reset_index(drop=True)
     speeds = ticks[["tick", "player", "speed"]]
 
