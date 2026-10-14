@@ -27,8 +27,9 @@ VENDOR = Path(__file__).parent / "report" / "vendor"
 
 
 def prepare(match, player_filter: str | None, map_file: Path | None,
-            tex_file: Path | None = None) -> dict[str, bytes]:
-    """Monta tudo o que o navegador vai pedir, já em bytes. `tex_file` (.cs2tex) tem prioridade sobre o .cs2map."""
+            tex_file: Path | None = None, agents: dict[str, Path] | None = None) -> dict[str, bytes]:
+    """Monta tudo o que o navegador vai pedir, já em bytes. `tex_file` (.cs2tex) tem prioridade sobre o .cs2map.
+    `agents` = {"ct": glb, "t": glb} (models.py); sem eles o navegador desenha cápsulas."""
     report = analyze(match, DEFAULT_CONFIG, player_filter=player_filter)
     shots = enrich_shots(match, DEFAULT_CONFIG)
     meta, frames = build_playback(match, shots, report)
@@ -36,7 +37,12 @@ def prepare(match, player_filter: str | None, map_file: Path | None,
     meta["has_map_mesh"] = bool(map_file and map_file.exists()) and not meta["has_map_tex"]
     meta["summary"] = [{"player": p["player"], "name": p["name"], "stats": p["stats"],
                         "diagnostics": p["diagnostics"]} for p in report["players"]]
+    agents = {team: p for team, p in (agents or {}).items() if p and Path(p).exists()}
+    meta["agents"] = {team: f"/api/agent_{team}.glb" for team in agents} if {"ct", "t"} <= set(agents) else None
     files = {"/api/meta.json": json.dumps(meta, ensure_ascii=False).encode(), "/api/frames.bin": frames}
+    if meta["agents"]:
+        for team, p in agents.items():
+            files[f"/api/agent_{team}.glb"] = Path(p).read_bytes()
     if meta["has_map_tex"]:
         files["/api/maptex.bin"] = tex_file.read_bytes()
     elif meta["has_map_mesh"]:
@@ -57,7 +63,9 @@ def serve(files: dict[str, bytes], port: int = 8765, open_browser: bool = True, 
             if path in ("/", "/index.html"):
                 return self._file(STATIC / "index.html")
             if path in files:
-                return self._send(files[path], "application/octet-stream" if path.endswith(".bin") else "application/json")
+                ctype = ("model/gltf-binary" if path.endswith(".glb") else
+                         "application/octet-stream" if path.endswith(".bin") else "application/json")
+                return self._send(files[path], ctype)
             if path.startswith("/static/"):
                 return self._file(STATIC / path[len("/static/"):])
             if path.startswith("/vendor/"):

@@ -119,6 +119,16 @@ def _get_textured_map(map_name: str, args) -> Path | None:
         return None
 
 
+def _get_agents(args) -> dict | None:
+    from .models import ensure_agents
+    try:
+        return ensure_agents(MAPS_DIR / "models", TOOLS_DIR, cs2=getattr(args, "cs2", None),
+                             log=lambda m: console.print(f"[dim]{m}[/]"))
+    except Exception as e:  # noqa: BLE001 — sem agentes o visualizador usa cápsulas
+        console.print(f"[yellow]Não consegui extrair os agentes ({e}). Vou usar cápsulas.[/]")
+        return None
+
+
 def cmd_map(args: argparse.Namespace) -> None:
     for name in args.maps:
         path = _get_map(name, args)
@@ -139,9 +149,10 @@ def cmd_view(args: argparse.Namespace) -> None:
     tex_file = None if args.no_map or args.no_textures else MAPS_DIR / f"{match.map_name}.cs2tex"
     if tex_file and not tex_file.exists():
         tex_file = None   # não gera sozinho (é pesado): `cs2coach map --textures <mapa>`
+    agents = None if args.no_agents else _get_agents(args)
     with console.status("Preparando o visualizador..."):
         try:
-            files = prepare(match, _default_player(args), map_file, tex_file)
+            files = prepare(match, _default_player(args), map_file, tex_file, agents)
         except ValueError as e:
             console.print(f"[red]{e}[/]")
             sys.exit(1)
@@ -177,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--cs2", help="pasta game/csgo do CS2, se não for achada sozinha")
     v.add_argument("--no-map", action="store_true", help="não extrai o mapa 3D (usa a nuvem de pontos)")
     v.add_argument("--no-textures", action="store_true", help="usa o mapa sem texturas mesmo se existir o .cs2tex")
+    v.add_argument("--no-agents", action="store_true", help="jogadores como cápsulas (sem os modelos do CS2)")
     v.set_defaults(func=cmd_view)
 
     mp = sub.add_parser("map", help="extrai o mapa 3D do seu CS2 (ex.: cs2coach map de_dust2 de_mirage)")

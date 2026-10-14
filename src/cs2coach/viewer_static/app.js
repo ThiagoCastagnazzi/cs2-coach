@@ -2,6 +2,8 @@
 // Regras de movimento: skills-design (Emil Kowalski). Teclado nunca anima; UI < 300 ms.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const $ = id => document.getElementById(id);
 const S = 1 / 100;                                               // 100 u do CS = 1 unidade three
@@ -192,6 +194,75 @@ function stateAt(p, t, out) {
 const eyeOf = (s, o = new THREE.Vector3()) => toV(s.x, s.y, s.z + 64 - 18 * s.duck, o);
 const dirOf = (s, o = new THREE.Vector3()) => o.set(Math.cos(s.pitch) * Math.cos(s.yaw), -Math.sin(s.pitch), -Math.cos(s.pitch) * Math.sin(s.yaw));
 
+// ------------------------------------------------------------------ agentes do CS2 (CS-29)
+// glTF do Source2Viewer: metros, (x, y, z) = (Y, Z, X) do CS. Na cena: 100 u = 1, então escala 1/(0,0254·100)
+// e giro de +90° em Y leva (gx, gy, gz) → (gz, gy, −gx) = (X, Z, −Y), o mesmo `toV` do mapa.
+const AGENT_K = 1 / (0.0254 * 100);
+let agentSrc = null;
+if (meta.agents) {
+  setLoading('Carregando os agentes…');
+  try {
+    const loader = new GLTFLoader();
+    const [ct, t] = await Promise.all([loader.loadAsync(meta.agents.ct), loader.loadAsync(meta.agents.t)]);
+    agentSrc = { ct, t };
+  } catch (e) { console.warn('Agentes indisponíveis, usando cápsulas', e); }
+}
+// velocidade "natural" de cada clipe (u/s): o passo acompanha a velocidade real do jogador
+const CLIP_SPEED = { run: 230, walk: 120, crouch: 75 };
+const DIRS = ['n', 'e', 's', 'w'];
+const PITCH_BONES = ['spine_2', 'spine_3', 'neck_0'];
+function makeAgent(gltf) {
+  const root = SkeletonUtils.clone(gltf.scene);
+  const mats = [];
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;                       // o skinning move os vértices para fora da caixa original
+    o.material = o.material.clone(); mats.push(o.material);
+  });
+  const inner = new THREE.Group(); inner.add(root);
+  inner.rotation.y = Math.PI / 2; inner.scale.setScalar(AGENT_K);
+  const mixer = new THREE.AnimationMixer(root);
+  const actions = {};
+  for (const clip of gltf.animations) { const a = mixer.clipAction(clip); a.play(); a.setEffectiveWeight(0); actions[clip.name] = a; }
+  const bones = PITCH_BONES.map(n => root.getObjectByName(n)).filter(Boolean);
+  return { inner, root, mixer, actions, mats, bones };
+}
+const _qa = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _ax = new THREE.Vector3();
+/** Pesos das animações: parado ↔ andando/correndo/agachado, misturando as 2 direções mais próximas. */
+function poseAgent(ag, s, vx, vy, kind, dtAnim) {
+  const c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
+  const fwd = vx * c + vy * sn, left = -vx * sn + vy * c, sp = Math.hypot(vx, vy);
+  const crouch = s.duck > 0.5;
+  const move = Math.min(1, sp / 40);
+  const w = {};
+  w[`${crouch ? 'idle_crouch' : 'idle'}_${kind}`] = 1 - move;
+  if (move > 0) {
+    // n = frente, s = trás, w = esquerda, e = direita
+    const dirW = { n: Math.max(0, fwd), s: Math.max(0, -fwd), w: Math.max(0, left), e: Math.max(0, -left) };
+    const tot = dirW.n + dirW.s + dirW.w + dirW.e || 1;
+    const run = crouch ? 0 : Math.min(1, Math.max(0, (sp - 120) / 90));
+    for (const d of DIRS) {
+      const dw = move * dirW[d] / tot;
+      if (crouch) w[`crouch_${d}_${kind}`] = dw;
+      else { w[`walk_${d}_${kind}`] = dw * (1 - run); w[`run_${d}_${kind}`] = dw * run; }
+    }
+    const nominal = crouch ? CLIP_SPEED.crouch : CLIP_SPEED.walk + (CLIP_SPEED.run - CLIP_SPEED.walk) * run;
+    ag.mixer.timeScale = Math.max(0.4, Math.min(1.6, sp / nominal));
+  } else ag.mixer.timeScale = 1;
+  for (const [name, a] of Object.entries(ag.actions)) a.setEffectiveWeight(w[name] || 0);
+  ag.mixer.update(dtAnim);
+  // mira para cima/baixo: dobra a coluna e o pescoço em torno do eixo "direita" do jogador
+  if (ag.bones.length) {
+    ag.root.updateMatrixWorld(true);
+    const share = -s.pitch / ag.bones.length;          // pitch do CS: positivo = olhando para baixo
+    for (const b of ag.bones) {
+      b.parent.getWorldQuaternion(_qp).invert();
+      _ax.set(Math.sin(s.yaw), 0, Math.cos(s.yaw)).applyQuaternion(_qp);   // eixo "direita" do jogador na cena (frente × cima)
+      b.quaternion.premultiply(_qa.setFromAxisAngle(_ax.normalize(), share));
+    }
+  }
+}
+
 // malhas dos jogadores
 const capsule = new THREE.CapsuleGeometry(0.16, 0.42, 4, 12);
 const nose = new THREE.BoxGeometry(0.22, 0.05, 0.05); nose.translate(0.16, 0, 0);
@@ -203,7 +274,13 @@ const players = meta.players.map((pl, i) => {
   scene.add(grp);
   const lbl = mk('div', 'lbl'); lbl.append(mk('span', null, pl.name), mk('span', 'hp'));
   $('labels').append(lbl);
-  return { i, grp, body, nose: n, mat, lbl, focus: pl.focus, s: {} };
+  let agents = null;
+  if (agentSrc) {                                    // um clone de cada time: o lado troca no intervalo
+    agents = { ct: makeAgent(agentSrc.ct), t: makeAgent(agentSrc.t) };
+    grp.add(agents.ct.inner, agents.t.inner);
+    body.visible = n.visible = false;
+  }
+  return { i, grp, body, nose: n, mat, lbl, focus: pl.focus, s: {}, prev: {}, agents };
 });
 
 // traçantes dos tiros
@@ -341,6 +418,7 @@ function updateNades(t) {
 
 // ------------------------------------------------------------------ estado da UI
 const focusIdx = meta.focus.length ? meta.focus[0] : 0;
+let lastAnimTick = 0;
 let tick = T0, playing = false, rate = 1, cam = 'pov', pov = focusIdx, xray = false, lastNow = 0;
 let activeMistake = null, mistakeReached = false;
 const mistakes = meta.mistakes;
@@ -428,7 +506,12 @@ $('nades').addEventListener('click', () => setNades(!showNades));
 $('nades').hidden = !nades.length && !effects.length;
 function setXray(v) {
   xray = v; $('xray').setAttribute('aria-pressed', v);
-  players.forEach(p => { p.mat.depthTest = !v; p.body.renderOrder = v ? 10 : 0; p.mat.transparent = v; p.mat.opacity = v ? 0.9 : 1; p.mat.needsUpdate = true; });
+  players.forEach(p => {
+    const ms = p.agents ? [...p.agents.ct.mats, ...p.agents.t.mats] : [p.mat];
+    for (const m of ms) { m.depthTest = !v; m.transparent = v; m.opacity = v ? 0.9 : 1; m.needsUpdate = true; }
+    p.body.renderOrder = v ? 10 : 0;
+    if (p.agents) for (const a of [p.agents.ct, p.agents.t]) a.root.traverse(o => { if (o.isMesh) o.renderOrder = v ? 10 : 0; });
+  });
 }
 
 // câmera livre / de cima: enquadra o jogador escolhido
@@ -597,6 +680,7 @@ function update() {
   // jogadores
   let aliveT = 0, aliveCT = 0;
   const W = stage.clientWidth, H = stage.clientHeight;
+  const dtAnim = Math.max(0, Math.min(0.25, (tick - lastAnimTick) / 64)); lastAnimTick = tick;
   for (const pl of players) {
     const s = stateAt(pl.i, tick, pl.s);
     const show = s.present && s.alive;
@@ -609,6 +693,20 @@ function update() {
       pl.body.scale.y = 1 - 0.25 * s.duck; pl.body.position.y = 0.36 * (1 - 0.25 * s.duck);
       pl.mat.color.copy(s.ct ? COL_CT : COL_T);
       pl.mat.emissive.set(pl.i === pov ? '#3b3b3b' : '#000000');
+      if (pl.agents && !hidePov) {
+        const on = s.ct ? pl.agents.ct : pl.agents.t, off = s.ct ? pl.agents.t : pl.agents.ct;
+        on.inner.visible = true; off.inner.visible = false;
+        const p0 = stateAt(pl.i, tick - 4, pl.prev);          // direção do movimento: posição 4 ticks antes
+        let vx = 0, vy = 0;
+        if (p0.present && p0.alive) {
+          const dx = s.x - p0.x, dy = s.y - p0.y, d = Math.hypot(dx, dy);
+          if (d > 0.5) { vx = dx / d * s.speed; vy = dy / d * s.speed; }
+        }
+        const wname = s.weapon >= 0 ? meta.weapons[s.weapon] : '';
+        poseAgent(on, s, vx, vy, (meta.weapon_kind || {})[wname] || 'rifle', dtAnim);
+        const em = pl.i === pov ? 0.18 : 0;
+        if (on.lastEm !== em) { for (const m of on.mats) m.emissive?.setScalar(em); on.lastEm = em; }
+      }
     }
     // rótulo
     if (show && !hidePov) {

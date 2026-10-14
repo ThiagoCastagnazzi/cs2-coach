@@ -72,3 +72,23 @@ def max_speed(weapon: str, scoped: bool = False) -> float:
 def display_name(weapon: str) -> str:
     info = WEAPONS.get(weapon)
     return info.name if info else weapon.replace("weapon_", "")
+
+
+_KNIFE_WORDS = ("knife", "bayonet", "karambit", "dagger", "talon")
+_ONE_HAND = ("grenade", "flashbang", "molotov", "decoy", "c4", "zeus", "incendiary")
+
+
+def anim_kind(name: str) -> str:
+    """Conjunto de animação do agente para a arma na mão (nome como vem no tick, ex.: "AK-47", "knife_t").
+
+    rifle (rifles, SMGs, pesadas, snipers) | pistol (pistolas, granadas, C4, Zeus) | knife.
+    """
+    low = name.lower()
+    if any(w in low for w in _KNIFE_WORDS):
+        return "knife"
+    if any(w in low for w in _ONE_HAND):
+        return "pistol"
+    for info in WEAPONS.values():
+        if info.name.lower() == low:
+            return "pistol" if info.category == "pistol" else "rifle"
+    return "rifle"
