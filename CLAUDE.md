@@ -124,6 +124,34 @@ roda automaticamente se houver alguma `.dem` em `demos\`.
 
 ---
 
+## Tasks (Linear)
+
+As tasks do projeto ficam no Linear: **https://linear.app/cs-coach-demo/team/CS/active** (time `CS`, conector Linear).
+
+| Projeto | Conteúdo |
+|---|---|
+| Fase 2 — Crosshair placement e spray | CS-5, CS-6, CS-18, CS-20 |
+| Fase 3 — Visibilidade, duelos e peeks | CS-7, CS-19, CS-21, CS-22 |
+| Fase 4 — Sensibilidade, benchmark e ML | CS-8, CS-9, CS-23 |
+| Fase 5 — Coach com IA e automação | CS-10, CS-11, CS-12 |
+| Visualizador de demo | CS-13, CS-14, CS-15, CS-16, CS-24, CS-26 |
+
+Convenções (fluxo completo em **`CONTRIBUTING.md`** — siga sempre):
+- **1 task = 1 branch = 1 PR = 1 merge (squash).** Nada direto na `main`.
+- O PR usa o template `docs/pull_request_template.md` e precisa contar **tudo** o que foi feito.
+- Antes de começar algo, procure a task no Linear (ou crie uma) e mova para **In Progress**; PR aberto → **In Review**; merge → **Done**.
+- Branch com o nome sugerido pelo Linear (`gitBranchName`, ex.: `thiagocastagnazzi/cs-5-...`) e o ID (`CS-5`) na mensagem do commit.
+- Cada task diz **o que**, **como** e **pronto quando**. Mantenha esse formato ao criar novas.
+- Dependências usam "blocked by" do Linear (ex.: spray CS-18 depende da tabela de recoil CS-6).
+- Labels: `Feature`, `Improvement`, `Bug` e **`Precisa do CS2`**.
+- **`Precisa do CS2`** = a task usa arquivos do jogo (`game/csgo`: extrair mapas, ler cfg) ou os mapas
+  extraídos (`maps/*.cs2map`, que não vão para o git). Sem essa etiqueta, a task roda em qualquer PC com
+  Python e as demos. Num PC sem CS2, filtre por "sem a etiqueta Precisa do CS2". Para as tasks que só
+  precisam dos `.cs2map`, copiar a pasta `maps/` do PC com CS2 já resolve.
+- Ao criar uma task nova, marque `Precisa do CS2` sempre que ela depender disso.
+
+---
+
 ## Arquitetura
 
 ```
@@ -150,6 +178,8 @@ Princípios:
 ```
 cs2-coach/
 ├── CLAUDE.md               ← este arquivo
+├── CONTRIBUTING.md         ← regras de task → branch → PR → merge
+├── docs/pull_request_template.md
 ├── README.md
 ├── pyproject.toml          ← dependências e o comando `cs2coach`
 ├── requirements.txt
