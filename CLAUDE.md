@@ -652,6 +652,14 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
   parede (raio na BVH do mapa, `tracerLen`, guardado por tiro). A BVH agora é montada ao abrir, sem aviso, e serve também
   à 3ª pessoa. O material usa profundidade: antes era `depthTest: false` com 3000 u fixos, e tiros do outro lado do
   mapa apareciam através das paredes. Dust2, rounds 3–6: 409 traçantes, nenhum chega a 3000 u, mediana 645 u.
+- **Traçantes visíveis e marcas de impacto (CS-61):** `meta.shots` = `[tick, atirador, vítima, cabeça]` (`hitgroup`
+  "head" do `player_hurt`). O traçante é um quad por tiro (`InstancedBufferGeometry` + `ShaderMaterial`): o vertex
+  shader projeta as duas pontas, recorta no plano near e abre a faixa na tela (7 px CSS × pixel ratio, `uRes`/`uWidth`
+  no `resize`); núcleo claro + brilho, mais forte perto do impacto; dura 16 ticks (`TR_LIFE`) e começa 30 u à frente
+  e um pouco à direita/abaixo do olho (a arma). Cor: jogador da câmera amarelo, os outros na cor do time. Impactos =
+  `THREE.Points` com tamanho fixo em px e forma no fragment shader: parede = ponto claro com contorno (2 s, rente à
+  parede), corpo = X laranja, cabeça = X vermelho com anel (1,5 s, 25 u na frente da vítima, aparecem maiores e
+  encolhem). `shotGeom(i)` guarda início, fim, ponto e tipo de cada tiro. "Traçantes dos tiros" liga/desliga os dois.
 - Placar "VOCÊ × ELES" calculado pelo lado do jogador em cada round; relógio 1:55; kill feed de 5 s.
 - Modo erros: `playMistake` volta 160 ticks e toca na velocidade escolhida; pausa no tick do
   tiro e mostra o cartão. **A velocidade só muda pelos botões 0,25×…4× (CS-57)**: rever erro/duelo e fechar o

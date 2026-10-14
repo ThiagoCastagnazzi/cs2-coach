@@ -399,15 +399,85 @@ const players = meta.players.map((pl, i) => {
   return { i, grp, body, nose: n, mat, lbl, focus: pl.focus, s: {}, prev: {}, agents };
 });
 
-// traçantes dos tiros
-const MAX_TR = 24;
-const trGeo = new THREE.BufferGeometry();
-trGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_TR * 6), 3));
-trGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_TR * 6), 3));
-// com profundidade (CS-60): parede na frente esconde o traçante; ele termina na parede ou em quem levou o tiro
-const tracers = new THREE.LineSegments(trGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 }));
-tracers.renderOrder = 5;
-tracers.frustumCulled = false; scene.add(tracers);
+// traçantes dos tiros (CS-61): uma faixa por tiro com largura fixa na tela (linha do WebGL tem sempre 1 px), núcleo claro
+// e brilho em volta, mais forte perto do impacto. Com profundidade (CS-60): termina na parede ou em quem levou o tiro.
+const MAX_TR = 64, TR_LIFE = 16, TR_WIDTH = 7;          // TR_LIFE em ticks (~250 ms em 1×); largura em px CSS
+const trGeo = new THREE.InstancedBufferGeometry();
+trGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+trGeo.setAttribute('aCorner', new THREE.Float32BufferAttribute([0, -1, 0, 1, 1, -1, 1, 1], 2));
+trGeo.setIndex([0, 2, 1, 2, 3, 1]);
+const trA = new THREE.InstancedBufferAttribute(new Float32Array(MAX_TR * 3), 3), trB = new THREE.InstancedBufferAttribute(new Float32Array(MAX_TR * 3), 3);
+const trC = new THREE.InstancedBufferAttribute(new Float32Array(MAX_TR * 4), 4);
+for (const a of [trA, trB, trC]) a.setUsage(THREE.DynamicDrawUsage);
+trGeo.setAttribute('aStart', trA); trGeo.setAttribute('aEnd', trB); trGeo.setAttribute('aColor', trC);
+trGeo.instanceCount = 0;
+const trUni = { uRes: { value: new THREE.Vector2(1, 1) }, uWidth: { value: TR_WIDTH }, uPR: { value: 1 } };
+const tracers = new THREE.Mesh(trGeo, new THREE.ShaderMaterial({
+  uniforms: trUni, transparent: true, depthWrite: false,
+  vertexShader: `
+    attribute vec3 aStart; attribute vec3 aEnd; attribute vec4 aColor; attribute vec2 aCorner;
+    uniform vec2 uRes; uniform float uWidth;
+    varying vec4 vColor; varying float vSide; varying float vAlong;
+    void main() {
+      vec4 a = modelViewMatrix * vec4(aStart, 1.0), b = modelViewMatrix * vec4(aEnd, 1.0);
+      const float NZ = -0.02;                              // recorta no plano near (traçante saindo da própria câmera)
+      if (a.z > NZ && b.z > NZ) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+      if (a.z > NZ) a = mix(a, b, (a.z - NZ) / (a.z - b.z));
+      if (b.z > NZ) b = mix(b, a, (b.z - NZ) / (b.z - a.z));
+      vec4 ca = projectionMatrix * a, cb = projectionMatrix * b;
+      vec2 sa = ca.xy / ca.w * uRes, sb = cb.xy / cb.w * uRes;
+      vec2 d = sb - sa; d = length(d) < 1e-4 ? vec2(1.0, 0.0) : normalize(d);
+      vec4 c = aCorner.x < 0.5 ? ca : cb;
+      c.xy += vec2(-d.y, d.x) * aCorner.y * uWidth / uRes * c.w;
+      gl_Position = c;
+      vColor = aColor; vSide = aCorner.y; vAlong = aCorner.x;
+    }`,
+  fragmentShader: `
+    varying vec4 vColor; varying float vSide; varying float vAlong;
+    void main() {
+      float s = abs(vSide);
+      float core = 1.0 - smoothstep(0.22, 0.42, s);
+      float glow = (1.0 - smoothstep(0.42, 1.0, s)) * 0.5;
+      float a = max(core, glow) * vColor.a * mix(0.3, 1.0, vAlong);
+      gl_FragColor = vec4(mix(vColor.rgb, vec3(1.0), core * 0.55), a);
+    }`,
+}));
+tracers.renderOrder = 5; tracers.frustumCulled = false; scene.add(tracers);
+// onde o tiro pegou (CS-61): ponto na parede, "X" no corpo, "X" com anel na cabeça; tamanho fixo na tela
+const MAX_IMP = 256, IMP_WALL = 128, IMP_HIT = 96;      // vida em ticks: parede 2 s, acerto 1,5 s
+const impGeo = new THREE.BufferGeometry();
+const impP = new THREE.BufferAttribute(new Float32Array(MAX_IMP * 3), 3), impC = new THREE.BufferAttribute(new Float32Array(MAX_IMP * 4), 4);
+const impK = new THREE.BufferAttribute(new Float32Array(MAX_IMP * 2), 2);   // tipo (1 parede, 2 corpo, 3 cabeça), tamanho px
+for (const a of [impP, impC, impK]) a.setUsage(THREE.DynamicDrawUsage);
+impGeo.setAttribute('position', impP); impGeo.setAttribute('aColor', impC); impGeo.setAttribute('aKind', impK);
+impGeo.setDrawRange(0, 0);
+const impacts = new THREE.Points(impGeo, new THREE.ShaderMaterial({
+  uniforms: trUni, transparent: true, depthWrite: false,
+  vertexShader: `
+    attribute vec4 aColor; attribute vec2 aKind; uniform float uPR;
+    varying vec4 vColor; varying float vKind;
+    void main() {
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = aKind.y * uPR; vColor = aColor; vKind = aKind.x;
+    }`,
+  fragmentShader: `
+    varying vec4 vColor; varying float vKind;
+    void main() {
+      vec2 p = gl_PointCoord * 2.0 - 1.0; float r = length(p), a = 0.0; vec3 col = vColor.rgb;
+      if (vKind < 1.5) {                                   // parede: ponto claro com contorno escuro
+        a = 1.0 - smoothstep(0.62, 0.8, r);
+        col = mix(vec3(0.05), col, 1.0 - smoothstep(0.36, 0.5, r));
+      } else {                                             // acerto: X (e anel na cabeça), com contorno escuro
+        float x = abs(abs(p.x) - abs(p.y)) * 0.7071, arm = step(0.28, r) * (1.0 - step(0.9, r));
+        float inner = (1.0 - smoothstep(0.1, 0.16, x)) * arm, outer = (1.0 - smoothstep(0.17, 0.24, x)) * arm;
+        if (vKind > 2.5) { float ring = abs(r - 0.92); inner = max(inner, 1.0 - smoothstep(0.04, 0.08, ring)); outer = max(outer, 1.0 - smoothstep(0.08, 0.12, ring)); }
+        a = outer; col = mix(vec3(0.05), col, inner);
+      }
+      if (a < 0.01) discard;
+      gl_FragColor = vec4(col, a * vColor.a);
+    }`,
+}));
+impacts.renderOrder = 6; impacts.frustumCulled = false; scene.add(impacts);
 meta.shots.sort((a, b) => a[0] - b[0]);
 const shotTicks = meta.shots.map(s => s[0]);
 
@@ -667,7 +737,7 @@ function applySetting(key) {
   if (key === 'roster') setRoster(!!v);
   else if (key === 'labels') document.body.classList.toggle('labels-off', !v);
   else if (key === 'radar') { document.body.classList.toggle('radar-on', !!v); if (v) buildRadarBg(); }
-  else if (key === 'tracers') tracers.visible = !!v;
+  else if (key === 'tracers') tracers.visible = impacts.visible = !!v;
   else if (key === 'keys') document.body.classList.toggle('keys-off', !v);
   else if (key === 'speedo') document.body.classList.toggle('speedo-off', !v);
   else if (key === 'crosshair') document.body.classList.toggle('xhair-off', !v);
@@ -1012,25 +1082,35 @@ function ensureBVH(quiet = false) {
     console.info(`BVH do mapa: ${Math.round(performance.now() - t0)} ms`);
   }, 30);
 }
-// comprimento do traçante de cada tiro (CS-60), guardado por índice em meta.shots: até o peito da vítima (projeção no
-// raio; no tick anterior, porque no tiro que mata ela já aparece morta) ou até a primeira parede; sem mapa, 3000 u
-const TR_MAX = 30, trLen = new Map(), _trS = {}, _trV = new THREE.Vector3();
-function tracerLen(i, e, d) {
+// geometria de cada tiro, guardada por índice em meta.shots (CS-60/61): começa um pouco à frente e à direita do olho (a
+// arma) e termina na vítima (projeção do peito, ou da cabeça no headshot, no tick anterior: no tiro que mata ela já
+// aparece morta) ou na primeira parede; sem mapa, 3000 u. kind: 0 nada, 1 parede, 2 corpo, 3 cabeça
+const TR_MAX = 30, trLen = new Map(), _trS = {}, _trV = new THREE.Vector3(), _trE = new THREE.Vector3(), _trD = new THREE.Vector3();
+function shotGeom(i) {
   const got = trLen.get(i); if (got !== undefined) return got;
-  const [st, , victim] = meta.shots[i];
-  let len = TR_MAX;
+  const [st, sp, victim, head] = meta.shots[i];
+  if (sp < 0) { trLen.set(i, null); return null; }
+  const s = stateAt(sp, st, _trS);
+  if (!s.present) return null;
+  const e = eyeOf(s, _trE), d = dirOf(s, _trD), yaw = s.yaw;
+  let len = TR_MAX, kind = 0;
   const sv = victim >= 0 ? stateAt(victim, st - 1, _trS) : null;
   if (sv && sv.present) {
-    eyeOf(sv, _trV); _trV.y -= 0.18;
-    const t = _trV.sub(e).dot(d); if (t > 0) len = Math.min(len, t);
+    eyeOf(sv, _trV); if (!head) _trV.y -= 0.18;
+    const t = _trV.sub(e).dot(d); if (t > 0) { len = Math.min(len, t); kind = head ? 3 : 2; }
   } else if (mapMesh) {
-    if (!mapMesh.geometry.boundsTree) return len;       // BVH ainda sendo montada: tenta de novo no próximo quadro
+    if (!mapMesh.geometry.boundsTree) return null;      // BVH ainda sendo montada: tenta de novo no próximo quadro
     rc.set(e, d); rc.far = len;
     const hit = rc.intersectObject(mapMesh, false)[0];
-    if (hit) len = hit.distance;
+    if (hit) { len = hit.distance; kind = 1; }
   }
-  trLen.set(i, len);
-  return len;
+  const off = Math.min(0.3, len * 0.5), back = kind === 1 ? 0.02 : kind ? 0.25 : 0;   // parede: rente; corpo: na frente
+  const g = { len, kind, team: s.ct ? 1 : 0,
+    a: [e.x + d.x * off + Math.sin(yaw) * 0.05, e.y + d.y * off - 0.05, e.z + d.z * off + Math.cos(yaw) * 0.05],
+    b: [e.x + d.x * len, e.y + d.y * len, e.z + d.z * len],
+    p: [e.x + d.x * (len - back), e.y + d.y * (len - back), e.z + d.z * (len - back)] };
+  trLen.set(i, g);
+  return g;
 }
 const TP_BACK = 1.5, TP_RIGHT = 0.32, TP_UP = 0.18;
 const _tpE = new THREE.Vector3(), _tpD = new THREE.Vector3(), _tpR = new THREE.Vector3(), _tpW = new THREE.Vector3();
@@ -1583,7 +1663,7 @@ function buildRadarBg() {
   oc.up.set(0, 0, -1); oc.position.set(c.x, top, c.z); oc.lookAt(c.x, mapBox.min.y - 10, c.z);
   const rt = new THREE.WebGLRenderTarget(RADAR_PX, RADAR_PX, { colorSpace: THREE.SRGBColorSpace });
   const hidden = [];
-  for (const o of [nadeGroup, fxGroup, tracers, ...players.map(p => p.grp)]) { hidden.push([o, o.visible]); o.visible = false; }
+  for (const o of [nadeGroup, fxGroup, tracers, impacts, ...players.map(p => p.grp)]) { hidden.push([o, o.visible]); o.visible = false; }
   const fog = scene.fog, bg = scene.background, cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
   scene.fog = null; scene.background = null; renderer.setClearColor(0x000000, 0);      // sem céu: onde não há mapa fica transparente
   renderer.setRenderTarget(rt); renderer.render(scene, oc); renderer.setRenderTarget(null);
@@ -1797,25 +1877,7 @@ function update() {
     $('spFill').style.transform = `scaleX(${Math.min(1, spd / 260)})`; $('spFill').className = 'fill' + (bad ? ' bad' : '');
     $('spMark').style.left = `${lim / 260 * 100}%`; $('spLim').textContent = `preciso até ${lim}`; $('spMax').textContent = '260';
   }
-  // traçantes (últimos 6 ticks)
-  const pa = trGeo.attributes.position.array, ca = trGeo.attributes.color.array;
-  let n = 0, i = upperBound(shotTicks, tick) - 1;
-  while (i >= 0 && shotTicks[i] > tick - 6 && n < MAX_TR) {
-    const [st, sp] = meta.shots[i];
-    if (sp >= 0) {
-      const s = stateAt(sp, st, {});
-      if (s.present) {
-        const e = eyeOf(s, v1).add(new THREE.Vector3(0, -0.06, 0)), d = dirOf(s, v2);
-        const age = (tick - st) / 6, k = 1 - age;
-        const c = meta.focus.includes(sp) ? [1, 0.85 * k + 0.1, 0.3 * k] : [k, k, k * 0.9];
-        const L = tracerLen(i, e, d);
-        pa.set([e.x, e.y, e.z, e.x + d.x * L, e.y + d.y * L, e.z + d.z * L], n * 6);
-        ca.set([...c, ...c], n * 6); n++;
-      }
-    }
-    i--;
-  }
-  trGeo.setDrawRange(0, n * 2); trGeo.attributes.position.needsUpdate = true; trGeo.attributes.color.needsUpdate = true;
+  paintShots();
   updateNades(tick);
   // placar e relógio
   const rd = roundAt(tick);
@@ -1852,11 +1914,44 @@ function update() {
 }
 function upperBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= x) lo = m + 1; else hi = m; } return lo; }
 
+// traçantes (TR_LIFE ticks) e marcas de impacto (até 2 s) dos tiros até o tick atual; o jogador da câmera em amarelo,
+// os outros na cor do time (CS-61)
+const TR_COL = { pov: [1, 0.86, 0.32], t: [1, 0.78, 0.5], ct: [0.62, 0.8, 1] };
+const IMP_COL = { 1: [0.96, 0.94, 0.86], 2: [1, 0.42, 0.24], 3: [1, 0.16, 0.16] };
+function paintShots() {
+  let n = 0, m = 0;
+  for (let i = upperBound(shotTicks, tick) - 1; i >= 0 && shotTicks[i] > tick - IMP_WALL; i--) {
+    const age = tick - shotTicks[i];
+    if (age < TR_LIFE && n < MAX_TR) {
+      const g = shotGeom(i);
+      if (g) {
+        const c = meta.shots[i][1] === pov ? TR_COL.pov : g.team ? TR_COL.ct : TR_COL.t;
+        trA.array.set(g.a, n * 3); trB.array.set(g.b, n * 3); trC.array.set([...c, 1 - age / TR_LIFE], n * 4); n++;
+      }
+    }
+    if (m < MAX_IMP) {
+      const g = trLen.get(i) || (age < TR_LIFE ? null : shotGeom(i));
+      if (g && g.kind && age < (g.kind === 1 ? IMP_WALL : IMP_HIT)) {
+        const life = g.kind === 1 ? IMP_WALL : IMP_HIT, fade = Math.min(1, (life - age) / 32);
+        const pop = g.kind > 1 && age < 8 ? 1.5 - age / 16 : 1;      // acerto aparece maior e encolhe (~120 ms)
+        impP.array.set(g.p, m * 3); impC.array.set([...IMP_COL[g.kind], fade], m * 4);
+        impK.array.set([g.kind, (g.kind === 1 ? 11 : g.kind === 3 ? 22 : 18) * pop], m * 2); m++;
+      }
+    }
+  }
+  trGeo.instanceCount = n;
+  for (const a of [trA, trB, trC]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+  impGeo.setDrawRange(0, m);
+  for (const a of [impP, impC, impK]) { a.clearUpdateRanges(); a.addUpdateRange(0, m * a.itemSize); a.needsUpdate = true; }
+}
+
 // ------------------------------------------------------------------ laço
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   vmCam.aspect = w / h; vmCam.updateProjectionMatrix();
+  renderer.getDrawingBufferSize(trUni.uRes.value); trUni.uRes.value.multiplyScalar(0.5);   // meia tela em px do buffer
+  trUni.uPR.value = renderer.getPixelRatio(); trUni.uWidth.value = TR_WIDTH * renderer.getPixelRatio();
 }
 new ResizeObserver(resize).observe(stage); resize();
 const barEl = $('bar');
@@ -1890,7 +1985,7 @@ function loop(now) {
 
 // gancho para testes automáticos e para depurar no console
 window.cs2coach = { seek, get tick() { return tick; }, get active() { return activeMistake; }, playMistake, get mistakes() { return mine; },
-  grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; }, tracerLens: () => [...trLen.entries()] };
+  grenades: nades, effects, setNades, setPip, get pipIdx() { return pipIdx; }, screenOf: i => ({ ...players[i].scr }), setSetting, get settings() { return settings; }, momentUrl, setPov, get pov() { return pov; }, get cam() { return cam; }, setCam, get slots() { return slots; }, tracerLens: () => [...trLen.entries()].filter(([, g]) => g).map(([i, g]) => [i, g.len, g.kind]) };
 
 for (const k of Object.keys(SET_DEFAULTS)) applySetting(k);
 refreshPlayer(); playerReady = true;
