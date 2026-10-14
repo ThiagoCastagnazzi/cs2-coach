@@ -3,6 +3,7 @@
     cs2coach players  demos/partida.dem
     cs2coach analyze  demos/partida.dem --player "seu nick"
     cs2coach analyze                       (usa a demo mais recente da pasta demos/)
+    cs2coach coach    demos/partida.dem -p "seu nick"   (+ feedback da Claude API; precisa de ANTHROPIC_API_KEY)
 """
 
 from __future__ import annotations
@@ -71,6 +72,12 @@ def cmd_analyze(args: argparse.Namespace) -> None:
 
         if not args.quiet:
             print_report(report, console)
+        failed = False
+        if getattr(args, "coach", False):
+            report["coach"] = _run_coach(report, _default_player(args))
+            failed = report["coach"] is None
+            if report["coach"] and not args.quiet:
+                _print_coach(report["coach"])
 
         who = _default_player(args)
         safe = re.sub(r"[^\w.-]+", "_", who)[:40] if who else ""
@@ -83,6 +90,39 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         if args.json:
             js = write_json(report, out_dir / f"{stem}.json")
             console.print(f"[green]JSON:[/] {js.resolve()}")
+        if failed:
+            sys.exit(1)
+
+
+def _run_coach(report: dict, player: str | None) -> dict | None:
+    """Feedback da Claude API (CS-10); None (com a mensagem impressa) se não der."""
+    from .coach import CoachError, coach, explain_api_error
+    try:
+        with console.status("Pedindo o feedback ao coach (Claude API)..."):
+            return coach(report, player)
+    except CoachError as e:
+        console.print(f"[red]{e}[/]")
+    except Exception as e:  # noqa: BLE001 — erros do SDK viram uma mensagem em português
+        console.print(f"[red]{explain_api_error(e)}[/]")
+    return None
+
+
+def _print_coach(c: dict) -> None:
+    console.rule(f"[bold]Coach · {c['nick']}[/]")
+    console.print(c["resumo"])
+    for i, pr in enumerate(c["prioridades"], 1):
+        console.print(f"\n[bold]{i}. {pr['titulo']}[/]")
+        console.print(f"[dim]Por que importa:[/] {pr['por_que']}")
+        console.print(f"[dim]Nesta partida:[/] {pr['evidencia']}")
+        for ex in pr["exercicios"]:
+            console.print(f"  • {ex}")
+        for rv in pr["rever"]:
+            console.print(f"  [cyan]{rv['comando']}[/] — {rv['o_que_olhar']}")
+    if c["plano_de_treino"]:
+        console.print("\n[bold]Plano de treino[/]")
+        for item in c["plano_de_treino"]:
+            console.print(f"  • {item}")
+    console.print(f"[dim]Gerado por {c['model']}. Confira os números no relatório.[/]")
 
 
 MAPS_DIR = Path("maps")
@@ -207,19 +247,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("demos", nargs="*", help=".dem ou pasta (padrão: demo mais recente em demos/)")
     p.set_defaults(func=cmd_players)
 
-    a = sub.add_parser("analyze", help="analisa a demo e gera o relatório")
-    a.add_argument("demos", nargs="*", help=".dem ou pasta (padrão: demo mais recente em demos/)")
-    a.add_argument("-p", "--player", help="nick (ou parte dele) ou SteamID64 do jogador")
-    a.add_argument("-o", "--out", default=str(REPORTS_DIR), help="pasta de saída (padrão: reports/)")
-    a.add_argument("--json", action="store_true", help="também salva o resultado em JSON")
-    a.add_argument("--no-html", action="store_true", help="não gera o HTML")
-    a.add_argument("--no-3d", action="store_true", help="HTML sem o mapa 3D / replay (arquivo menor)")
-    a.add_argument("--open", action="store_true", help="abre o HTML no navegador")
-    a.add_argument("--include-warmup", action="store_true", help="inclui o aquecimento")
-    a.add_argument("-q", "--quiet", action="store_true", help="não imprime o relatório no terminal")
-    a.add_argument("--no-duels", action="store_true", help="não calcula os duelos (precisa do mapa extraído do CS2)")
-    a.add_argument("--cs2", help="pasta game/csgo do CS2, se não for achada sozinha")
-    a.set_defaults(func=cmd_analyze)
+    for name, help_text in (("analyze", "analisa a demo e gera o relatório"),
+                            ("coach", "analisa a demo e pede o feedback do coach à Claude API (precisa de ANTHROPIC_API_KEY)")):
+        a = sub.add_parser(name, help=help_text)
+        a.add_argument("demos", nargs="*", help=".dem ou pasta (padrão: demo mais recente em demos/)")
+        a.add_argument("-p", "--player", help="nick (ou parte dele) ou SteamID64 do jogador")
+        a.add_argument("-o", "--out", default=str(REPORTS_DIR), help="pasta de saída (padrão: reports/)")
+        a.add_argument("--json", action="store_true", help="também salva o resultado em JSON")
+        a.add_argument("--no-html", action="store_true", help="não gera o HTML")
+        a.add_argument("--no-3d", action="store_true", help="HTML sem o mapa 3D / replay (arquivo menor)")
+        a.add_argument("--open", action="store_true", help="abre o HTML no navegador")
+        a.add_argument("--include-warmup", action="store_true", help="inclui o aquecimento")
+        a.add_argument("-q", "--quiet", action="store_true", help="não imprime o relatório no terminal")
+        a.add_argument("--no-duels", action="store_true", help="não calcula os duelos (precisa do mapa extraído do CS2)")
+        a.add_argument("--cs2", help="pasta game/csgo do CS2, se não for achada sozinha")
+        a.set_defaults(func=cmd_analyze, coach=name == "coach")
 
     v = sub.add_parser("view", help="abre o visualizador 3D da demo no navegador (com seus erros)")
     v.add_argument("demos", nargs="*", help=".dem (padrão: demo mais recente em demos/)")

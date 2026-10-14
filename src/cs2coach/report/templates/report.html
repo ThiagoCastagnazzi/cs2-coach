@@ -219,6 +219,20 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
 .diag:first-of-type { box-shadow: none; padding-top: 0; }
 .diag h4 { margin: 0; font-size: 14px; font-weight: 600; line-height: 22px; }
 .diag p { margin: 0; grid-column: 2; color: var(--ink-2); font-size: 14px; }
+/* Coach (CS-10): feedback da Claude API; texto vem da API, entra escapado pelo Jinja */
+.coach-sum { margin: 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.coach-pri { list-style: none; counter-reset: pri; margin: 0; padding: 0; }
+.coach-pri > li { counter-increment: pri; position: relative; padding: 14px 0 0 34px; margin-top: 14px; box-shadow: 0 -1px 0 var(--hair); min-width: 0; }
+.coach-pri > li::before { content: counter(pri); position: absolute; left: 0; top: 14px; width: 22px; height: 22px; border-radius: 999px;
+  background: var(--raise-2); color: var(--ink-2); font: 600 12px/22px var(--mono); text-align: center; }
+.coach-pri h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }
+.coach-pri p, .coach-pri ul, .coach-plan { margin: 0 0 6px; color: var(--ink-2); font-size: 14px; overflow-wrap: anywhere; }
+.coach-pri ul, .coach-plan { padding-left: 18px; }
+.coach-rev { display: grid; gap: 6px; }
+.coach-rev div { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; color: var(--ink-2); min-width: 0; }
+.coach-rev code { font: 500 12.5px/1.4 var(--mono); color: var(--ink); background: var(--raise-2); border-radius: 6px; padding: 2px 6px; user-select: all; }
+.coach-sub { margin: 18px 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.coach-foot { margin: 12px 0 0; color: var(--ink-3); font-size: 12px; }
 .bars { display: grid; gap: 11px; }
 .bar-row { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr) 40px; gap: 12px; align-items: center; font-size: 13px; }
 .bar-row .lbl { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -399,6 +413,25 @@ td code { font: 500 12px var(--mono); color: var(--ink-2); }
 
   {% for p in r.players %}{% set st = p.stats %}
   <section class="p-detail{% if loop.first %} active{% endif %}" data-idx="{{ loop.index0 }}">
+    {% if r.coach and r.coach.player == p.player %}{% set c = r.coach %}
+    <div class="card rise d3" aria-label="Feedback do coach">
+      <h3 class="section-title">Coach</h3>
+      <p class="coach-sum">{{ c.resumo }}</p>
+      <ol class="coach-pri">
+        {% for pr in c.prioridades %}
+        <li><h4>{{ pr.titulo }}</h4>
+          <p>{{ pr.por_que }}</p>
+          <p>{{ pr.evidencia }}</p>
+          {% if pr.exercicios %}<ul>{% for ex in pr.exercicios %}<li>{{ ex }}</li>{% endfor %}</ul>{% endif %}
+          {% if pr.rever %}<div class="coach-rev">{% for rv in pr.rever %}<div><code>{{ rv.comando }}</code><span>{{ rv.o_que_olhar }}</span></div>{% endfor %}</div>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+      {% if c.plano_de_treino %}<h4 class="coach-sub">Plano de treino</h4>
+      <ul class="coach-plan">{% for item in c.plano_de_treino %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+      <p class="coach-foot">Gerado por {{ c.model }} a partir dos números deste relatório. Confira antes de seguir.</p>
+    </div>
+    {% endif %}
     <div class="grid2 rise d3">
       <div class="card">
         <h3 class="section-title">Diagnóstico</h3>
