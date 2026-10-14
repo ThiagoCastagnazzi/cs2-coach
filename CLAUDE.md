@@ -665,6 +665,8 @@ recarrega. `make_server` cria o servidor sem rodar (usado nos testes).
   `THREE.Points` com tamanho fixo em px e forma no fragment shader: parede = ponto claro com contorno (2 s, rente à
   parede), corpo = X laranja, cabeça = X vermelho com anel (1,5 s, 25 u na frente da vítima, aparecem maiores e
   encolhem). `shotGeom(i)` guarda início, fim, ponto e tipo de cada tiro. "Traçantes dos tiros" liga/desliga os dois.
+  **Seu tiro na parede (CS-63):** os tiros do jogador da câmera que pararam no mapa viram uma bolinha **vermelha** de
+  12 px por 4 s (`IMP_MINE` = 256 ticks, tipo 4); dos outros, o ponto claro de 2 s; acerto em jogador, o X.
 - Placar "VOCÊ × ELES" calculado pelo lado do jogador em cada round; relógio 1:55; kill feed de 5 s.
 - Modo erros: `playMistake` volta 160 ticks e toca na velocidade escolhida; pausa no tick do
   tiro e mostra o cartão. **A velocidade só muda pelos botões 0,25×…4× (CS-57)**: rever erro/duelo e fechar o
